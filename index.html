@@ -120,6 +120,8 @@ textarea.field{height:auto;min-height:120px;padding:10px 12px;resize:vertical;li
 .phead span.dot{flex:none}
 .party .gchip{margin-left:6px}
 .gchip.plus .gn{font-style:italic;color:var(--muted)}
+.sortrow{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:650;color:var(--muted);padding:0 4px}
+.sortrow select{flex:1;min-width:0;height:30px;border:0;border-radius:10px;background:var(--select-soft);padding:0 8px;font-size:13px;font-weight:650;color:var(--ink)}
 .sidefoot{padding:8px 10px 10px;border-top:1px solid var(--line);display:flex;gap:6px}
 .sideempty{padding:24px 12px;text-align:center;color:var(--muted);font-size:14px;display:flex;flex-direction:column;gap:10px;align-items:center}
 .stage{position:relative;min-height:380px;background:var(--fill);display:flex;flex-direction:column}
@@ -374,7 +376,7 @@ const ICON={
 
 /* ---------- state ---------- */
 let P, layouts=[], undoStack=[], redoStack=[], view=null, saveOk=true;
-const ui={tab:"plan",sel:null,armed:null,list:"unseated",q:"",gq:"",gsort:"name"};
+const ui={tab:"plan",sel:null,armed:null,list:"unseated",q:"",gq:"",gsort:"name",sideSort:"group"};
 
 function mkTable(kind,o){
   return Object.assign({id:uid(),kind,name:"Table",x:0,y:0,rot:0,seats:8,size:null,ends:false},o||{});
@@ -425,14 +427,14 @@ function load(){
   try{P=normalize(JSON.parse(localStorage.getItem(KEY)));}catch(e){P=null;}
   if(!P)P=freshPlan();
   try{layouts=JSON.parse(localStorage.getItem(LKEY))||[];}catch(e){layouts=[];}
-  try{const u=JSON.parse(localStorage.getItem(UIKEY));if(u&&u.tab)ui.tab=u.tab;}catch(e){}
+  try{const u=JSON.parse(localStorage.getItem(UIKEY));if(u&&u.tab)ui.tab=u.tab;if(u&&u.sideSort)ui.sideSort=u.sideSort;}catch(e){}
 }
 function save(){
   try{localStorage.setItem(KEY,JSON.stringify(P));saveOk=true;}catch(e){saveOk=false;}
   renderSaveState();
 }
 function saveLayouts(){try{localStorage.setItem(LKEY,JSON.stringify(layouts));return true;}catch(e){toast("Couldn't save — browser storage is full or blocked");return false;}}
-function saveUI(){try{localStorage.setItem(UIKEY,JSON.stringify({tab:ui.tab}));}catch(e){}}
+function saveUI(){try{localStorage.setItem(UIKEY,JSON.stringify({tab:ui.tab,sideSort:ui.sideSort}));}catch(e){}}
 
 function mutate(fn,opts){
   const before=JSON.stringify(P);
@@ -455,13 +457,14 @@ const iById=id=>P.items.find(t=>t.id===id);
 const gById=id=>P.guests.find(g=>g.id===id);
 
 /* ---------- geometry ---------- */
+function endCount(t){const n=t.seats;if(t.ends==="one")return n>=2?1:0;return t.ends&&n>=4?2:0;}
 function autoSize(t){
   const n=t.seats;
   switch(t.kind){
     case"round":{const need=n*22/Math.PI;return KINDS.round.sizes.find(s=>s>=need)||Math.ceil(need/6)*6;}
     case"square":return Math.max(36,Math.ceil(n/4)*24+6);
     case"oval":return Math.max(72,Math.ceil(n/2)*26);
-    case"rect":{const e=t.ends&&n>=4?2:0;return Math.max(48,Math.ceil((n-e)/2)*24);}
+    case"rect":{const e=endCount(t),side=n-e;return Math.max(48,(t.oneSide?side:Math.ceil(side/2))*24);}
     default:return Math.max(48,n*24);
   }
 }
@@ -472,7 +475,7 @@ function comfy(t){
     case"round":return Math.max(2,Math.floor(Math.PI*s/22));
     case"square":return Math.max(4,Math.floor(s/22)*4);
     case"oval":{const h=widthOf(t);return Math.max(4,Math.floor(Math.PI*(3*(s+h)/2-Math.sqrt((3*s+h)*(s+3*h)/4))/22));}
-    case"rect":return Math.floor(s/22)*2+(t.ends?2:0);
+    case"rect":return Math.floor(s/22)*(t.oneSide?1:2)+endCount(t);
     default:return Math.max(1,Math.floor(s/22));
   }
 }
@@ -499,11 +502,11 @@ function geo(t){
       seats.push(side===0?[u,-off]:side===1?[off,u]:side===2?[-u,off]:[-off,-u]);}}
   }else if(t.kind==="rect"){
     w=s;h=widthOf(t);shape="rect";
-    const e=t.ends&&n>=4?2:0,side=n-e,top=Math.ceil(side/2),bot=side-top;
+    const e=endCount(t),side=n-e,top=t.oneSide?side:Math.ceil(side/2),bot=side-top;
     for(let j=0;j<top;j++)seats.push([-w/2+w*(j+.5)/top,-h/2-GAP]);
     if(e)seats.push([w/2+GAP,0]);
     for(let j=bot-1;j>=0;j--)seats.push([-w/2+w*(j+.5)/bot,h/2+GAP]);
-    if(e)seats.push([-w/2-GAP,0]);
+    if(e===2)seats.push([-w/2-GAP,0]);
   }else{
     w=s;h=widthOf(t);shape="rect";
     for(let j=0;j<n;j++)seats.push([-w/2+w*(j+.5)/n,-h/2-GAP]);
@@ -654,24 +657,39 @@ function renderSide(){
   $("#side").innerHTML=`<div class="sidehead">
     <div class="seg" role="group" aria-label="Guest list"><button type="button" data-act="list" data-v="unseated" aria-pressed="${ui.list==="unseated"}">To seat <b>${s.unseated}</b></button><button type="button" data-act="list" data-v="seated" aria-pressed="${ui.list==="seated"}">Seated <b>${s.seated}</b></button></div>
     <input class="field" type="search" id="sideQ" placeholder="Search guests" value="${esc(ui.q)}" autocomplete="off">
+    <label class="sortrow">Sort by<select id="sideSort">${Object.entries(SIDE_SORTS).map(([k,v])=>`<option value="${k}"${ui.sideSort===k?" selected":""}>${v}</option>`).join("")}</select></label>
   </div>
   <div class="glist" id="glist"></div>
   <form class="sidefoot" data-form="quick" autocomplete="off"><input class="field" name="name" placeholder="Add a guest…" aria-label="Guest name"><button class="btn small primary" type="submit">Add</button></form>`;
   renderList();
+}
+const SIDE_SORTS={group:"Group",last:"Last name",first:"First name",meal:"Meal",table:"Table"};
+function sideKey(g,by,to){
+  if(g.plusOf){const h=gById(g.plusOf);if(h)return sideKey(h,by,to)+"\uffff";}
+  const nm=sortKey(g);
+  switch(by){
+    case"first":return ((g.first||g.last||"")+"\u0000"+(g.last||"")).toLowerCase();
+    case"group":return (grp(g)||"\uffff").toLowerCase()+"\u0000"+nm;
+    case"meal":return (g.meal||"\uffff").toLowerCase()+"\u0000"+nm;
+    case"table":return g.seat?String(to.get(g.seat.t)).padStart(4,"0")+String(g.seat.i).padStart(3,"0"):"\uffff"+nm;
+    default:return nm;
+  }
 }
 function renderList(){
   const box=$("#glist");if(!box)return;
   const fix=lastNameCands();
   const fixBox=fix.length?`<div class="armedbox" style="margin:4px 2px 6px"><div><b>${fix.length} guest${fix.length===1?" has":"s have"} no last name</b><div class="note">Their group looks like a last name (${esc(fix[0].first)} → ${esc(fix[0].group)}). Use it as their last name? Their group becomes “${esc(fix[0].group)} family”.</div></div><div class="row"><button class="btn small primary" type="button" data-act="fixlast">Use as last names</button></div></div>`:"";
   if(!P.guests.length){box.innerHTML=`<div class="sideempty">No guests yet.<button class="btn small" type="button" data-act="tab" data-v="guests">Add or import guests</button><button class="btn small ghost" type="button" data-act="sample">Try sample guests</button></div>`;return;}
-  const q=ui.q.trim();
+  const q=ui.q.trim(),by=ui.sideSort||"group",to=tableOrder();
+  const sorter=(a,b)=>sideKey(a,by,to).localeCompare(sideKey(b,by,to));
   if(ui.list==="seated"){
-    const list=P.guests.filter(g=>g.seat&&matchQ(g,q)).sort(byLast);
-    box.innerHTML=fixBox+list.length?list.map(g=>{const t=tById(g.seat.t);return chip(g,`<span class="tag muted">${esc(t?t.name:"?")}</span>`);}).join(""):`<div class="sideempty">${q?"No matches.":"Nobody seated yet. Drag a guest onto a seat."}</div>`;
+    const list=P.guests.filter(g=>g.seat&&matchQ(g,q)).sort(sorter);
+    box.innerHTML=fixBox+(list.length?list.map(g=>{const t=tById(g.seat.t);return chip(g,`<span class="tag muted">${esc(t?t.name:"?")}</span>`);}).join(""):`<div class="sideempty">${q?"No matches.":"Nobody seated yet. Drag a guest onto a seat."}</div>`);
     return;
   }
-  const list=P.guests.filter(g=>!g.seat&&matchQ(g,q)&&!(g.plusOf&&gById(g.plusOf)&&!gById(g.plusOf).seat)).sort((a,b)=>(grp(a)||"~").localeCompare(grp(b)||"~")||byLast(a,b));
+  const list=P.guests.filter(g=>!g.seat&&matchQ(g,q)&&!(g.plusOf&&gById(g.plusOf)&&!gById(g.plusOf).seat)).sort(sorter);
   if(!list.length){box.innerHTML=fixBox+`<div class="sideempty">${q?"No matches.":"Everyone has a seat 🎉"}</div>`;return;}
+  if(by!=="group"){box.innerHTML=fixBox+list.map(g=>chip(g)).join("");return;}
   const parties=new Map(),out=[];
   list.forEach(g=>{const k=grp(g);if(k){if(!parties.has(k)){parties.set(k,[]);out.push({party:k});}parties.get(k).push(g);}else out.push({g});});
   box.innerHTML=fixBox+out.map(o=>{
@@ -700,7 +718,8 @@ function renderInsp(){
     <div class="irow"><span>Seats</span><div class="stepper"><button type="button" data-act="seats" data-v="-1" aria-label="Fewer seats">−</button><span>${t.seats}</span><button type="button" data-act="seats" data-v="1" aria-label="More seats">+</button></div></div>
     <div class="irow"><span>${t.kind==="round"?"Diameter":t.kind==="square"?"Size":"Length"}</span><select class="field" data-f="t.size"><option value="">Auto · ${esc(fmtSize(t,autoSize(t)))}</option>${KINDS[t.kind].sizes.map(v=>`<option value="${v}"${t.size===v?" selected":""}>${esc(fmtSize(t,v))}</option>`).join("")}${t.size&&!KINDS[t.kind].sizes.includes(t.size)?`<option value="${t.size}" selected>${esc(fmtSize(t,t.size))}</option>`:""}</select></div>
     ${WIDTHS[t.kind]?`<div class="irow"><span>Width</span><select class="field" data-f="t.width"><option value="">${t.kind==="oval"?"Auto":"Standard"} · ${esc(fmtIn(autoWidth(t)))}</option>${WIDTHS[t.kind].filter(v=>v!==autoWidth(t)).map(v=>`<option value="${v}"${t.width===v?" selected":""}>${esc(fmtIn(v))}</option>`).join("")}</select></div>`:""}
-    ${t.kind==="rect"?`<label class="irow"><span>Seats on the ends</span><input type="checkbox" class="switch" data-f="t.ends"${t.ends?" checked":""}></label>`:""}
+    ${t.kind==="rect"?`<div class="irow"><span>End seats</span><select class="field" data-f="t.ends"><option value="none"${!t.ends?" selected":""}>None</option><option value="one"${t.ends==="one"?" selected":""}>One end</option><option value="both"${t.ends===true?" selected":""}>Both ends</option></select></div>
+    <label class="irow"><span>Seats on one side only</span><input type="checkbox" class="switch" data-f="t.oneSide"${t.oneSide?" checked":""}></label>`:""}
     <div class="irow"><span>Rotate</span><div class="stepper"><button type="button" data-act="rot" data-v="-15" aria-label="Rotate left">${ICON.ccw}</button><span>${t.rot}°</span><button type="button" data-act="rot" data-v="15" aria-label="Rotate right">${ICON.cw}</button></div></div>
     ${t.seats>cap?`<p class="warn">Tight: a ${esc(fmtSize(t,s))} comfortably fits about ${cap}. Pick a bigger size or fewer seats.</p>`:`<p class="note">${seated} of ${t.seats} seated · fits about ${cap} comfortably</p>`}
     ${seated?`<p class="sectionhead" style="padding:4px 2px 0">Seated here</p><div class="itemlist">${t.seats?Array.from({length:t.seats},(_,i)=>occupant(t.id,i)).map((g,i)=>g?`<button class="itemrow" type="button" data-act="armseated" data-v="${g.id}" aria-pressed="${ui.armed===g.id}"><span class="dot" style="background:${colorFor(colorKey(g))}"></span><span class="gn">${esc(g.name)}</span><small>${g.meal?esc(g.meal)+" · ":""}seat ${i+1}</small></button>`:"").join(""):""}</div>`:""}
@@ -955,7 +974,7 @@ document.addEventListener("click",e=>{
     case"selitem":ui.sel={type:"i",id:v};renderInsp();renderCanvas();break;
     case"deselect":ui.sel=null;renderInsp();renderCanvas();break;
     case"addtable":addTable(v);break;
-    case"shape":{const t=selObj();if(t&&t.kind!==v)mutate(()=>{t.kind=v;t.size=null;t.width=null;if(v!=="rect")t.ends=false;});break;}
+    case"shape":{const t=selObj();if(t&&t.kind!==v)mutate(()=>{t.kind=v;t.size=null;t.width=null;if(v!=="rect"){t.ends=false;t.oneSide=false;}});break;}
     case"seats":{const t=selObj();if(t)mutate(()=>{t.seats=clamp(t.seats+(+v),1,40);trimSeats(t);});break;}
     case"rot":{const o=selObj();if(o)mutate(()=>{o.rot=((o.rot+(+v))%360+360)%360;});break;}
     case"dup":dupSel();break;
@@ -1010,6 +1029,7 @@ document.addEventListener("input",e=>{
 document.addEventListener("change",e=>{
   const t=e.target,f=t.dataset.f;
   if(t.dataset.plus){const g=gById(t.dataset.plus);if(g){mutate(()=>{if(t.checked)addPlus(g);else removePlus(g);});toast(t.checked?`Added a plus one for ${g.name}`:`Removed ${g.name}'s plus one`);}return;}
+  if(t.id==="sideSort"){ui.sideSort=t.value;saveUI();renderList();return;}
   if(t.id==="guestSort"){ui.gsort=t.value;renderGuestRows();return;}
   if(t.id==="addItem"){if(t.value)addItem(t.value);t.value="";return;}
   if(t.id==="fileCsv"){const file=t.files[0];t.value="";if(!file)return;file.text().then(txt=>importGuests(parseRows(txt)));return;}
@@ -1022,7 +1042,8 @@ document.addEventListener("change",e=>{
   if(f==="t.name"||f==="i.label"){pushUndo(fieldSnap);fieldSnap=null;renderHeader();return;}
   if(f==="t.size"&&o){mutate(()=>{o.size=t.value?+t.value:null;});return;}
   if(f==="t.width"&&o){mutate(()=>{o.width=t.value?+t.value:null;});return;}
-  if(f==="t.ends"&&o){mutate(()=>{o.ends=t.checked;});return;}
+  if(f==="t.ends"&&o){mutate(()=>{o.ends=t.value==="both"?true:t.value==="one"?"one":false;trimSeats(o);});return;}
+  if(f==="t.oneSide"&&o){mutate(()=>{o.oneSide=t.checked;});return;}
   if((f==="i.w"||f==="i.h")&&o){const v=parseFloat(t.value);if(v>0)mutate(()=>{o[f.slice(2)]=Math.max(6,Math.round(v*12));});else renderInsp();return;}
   if(f==="r.w"||f==="r.h"){const v=parseFloat(t.value);if(v>=10)mutate(()=>{P.room[f.slice(2)]=Math.round(v*12);});else renderInsp();return;}
   if(f==="colorBy"){mutate(()=>{P.colorBy=t.value;});return;}
