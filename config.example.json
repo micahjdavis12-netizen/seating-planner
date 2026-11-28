@@ -1,0 +1,8 @@
+{
+  "apiKey": "YOUR_FIREBASE_API_KEY",
+  "authDomain": "seating-planner-45663.firebaseapp.com",
+  "projectId": "seating-planner-45663",
+  "storageBucket": "seating-planner-45663.firebasestorage.app",
+  "messagingSenderId": "454943868617",
+  "appId": "1:454943868617:web:8b25360be28cf31406af18"
+}

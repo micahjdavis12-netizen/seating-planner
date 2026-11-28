@@ -1,2 +1,4 @@
 .claude/
 .DS_Store
+# Firebase web config. Contains the API key. Copy config.example.json to config.json.
+config.json
