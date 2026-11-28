@@ -408,6 +408,7 @@ function fullName(g){return [g.first,g.last].map(v=>(v||"").trim()).filter(Boole
 function grp(g){const v=(g.group||"").trim();if(v)return v;if(g.plusOf){const h=gById(g.plusOf);if(h)return grp(h);}const l=(g.last||"").trim();return l?l+" family":"";}
 function sortKey(g){if(g.plusOf){const h=gById(g.plusOf);if(h)return sortKey(h)+"\uffff";}return ((g.last||g.first||"")+"\u0000"+(g.first||"")).toLowerCase();}
 function byLast(a,b){return sortKey(a).localeCompare(sortKey(b));}
+const YES_RE=/^(y|yes|true|x|✓|✔|\+1|plus one|\+ ?guest)$/i;
 const isWord=v=>/^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’\-]*$/.test((v||"").trim());
 const groupish=v=>/family|friend|work|guest|church|team|college|school|neighbo|side|club|\+|&/i.test(v||"");
 function lastNameCands(){return P.guests.filter(g=>!(g.last||"").trim()&&(g.first||"").trim()&&isWord(g.group)&&!groupish(g.group));}
@@ -652,7 +653,9 @@ function chip(g,extra){
   const pl=plusOf(g);
   return `<div class="gchip${ui.armed===g.id?" armed":""}${g.plusOf?" plus":""}" data-gid="${g.id}"><span class="dot" style="background:${colorFor(colorKey(g))}"></span><span class="gn">${esc(g.name)}</span>${pl&&!extra?`<span class="tag" title="Brings a plus one, seated together">+1</span>`:""}${extra||(g.meal?`<span class="gm">${esc(g.meal)}</span>`:"")}</div>`;
 }
+let listScroll={};
 function renderSide(){
+  const old=$("#glist");if(old&&old.dataset.list)listScroll[old.dataset.list]=old.scrollTop;
   const s=stats();
   $("#side").innerHTML=`<div class="sidehead">
     <div class="seg" role="group" aria-label="Guest list"><button type="button" data-act="list" data-v="unseated" aria-pressed="${ui.list==="unseated"}">To seat <b>${s.unseated}</b></button><button type="button" data-act="list" data-v="seated" aria-pressed="${ui.list==="seated"}">Seated <b>${s.seated}</b></button></div>
@@ -677,6 +680,12 @@ function sideKey(g,by,to){
 }
 function renderList(){
   const box=$("#glist");if(!box)return;
+  if(box.dataset.list===ui.list)listScroll[ui.list]=box.scrollTop;
+  renderListInner(box);
+  box.dataset.list=ui.list;
+  box.scrollTop=listScroll[ui.list]||0;
+}
+function renderListInner(box){
   const fix=lastNameCands();
   const fixBox=fix.length?`<div class="armedbox" style="margin:4px 2px 6px"><div><b>${fix.length} guest${fix.length===1?" has":"s have"} no last name</b><div class="note">Their group looks like a last name (${esc(fix[0].first)} → ${esc(fix[0].group)}). Use it as their last name? Their group becomes “${esc(fix[0].group)} family”.</div></div><div class="row"><button class="btn small primary" type="button" data-act="fixlast">Use as last names</button></div></div>`:"";
   if(!P.guests.length){box.innerHTML=`<div class="sideempty">No guests yet.<button class="btn small" type="button" data-act="tab" data-v="guests">Add or import guests</button><button class="btn small ghost" type="button" data-act="sample">Try sample guests</button></div>`;return;}
@@ -778,8 +787,8 @@ function renderGuests(){
   <details class="card pad importbox" ${P.guests.length?"":"open"}>
     <summary>${ICON.chev}Paste or import a list</summary>
     <div class="importbody">
-      <p class="note">One guest per line: <b>Name, Group, Meal, Notes</b> — or <b>First, Last, Group, Meal</b>. Spreadsheets with a “Plus one” column (yes / x) add plus ones automatically. Only the name is required. If you leave the group blank, guests are grouped by last name (“Smith family”). You can copy columns straight from a spreadsheet, or open a CSV file; a header row with First / Last / Group / Meal columns works too.</p>
-      <textarea class="field" id="pasteBox" placeholder="Jordan Smith, Smith family, Chicken&#10;Taylor Smith, Smith family, Fish&#10;Alex Kim, Bride's friends"></textarea>
+      <p class="note">One guest per line: <b>Name, Group, Meal, Notes</b> — or <b>First, Last, Group, Meal</b>. Add <b>yes</b> after a name to give them a plus one (e.g. <i>Landon, Smith, yes</i>). Spreadsheets with a “Plus one” column (yes / x) add plus ones automatically. Only the name is required. If you leave the group blank, guests are grouped by last name (“Smith family”). You can copy columns straight from a spreadsheet, or open a CSV file; a header row with First / Last / Group / Meal columns works too.</p>
+      <textarea class="field" id="pasteBox" placeholder="Jordan Smith, Smith family, Chicken&#10;Taylor Smith, Smith family, Fish, yes&#10;Alex Kim, Bride's friends"></textarea>
       <div class="btnrow"><button class="btn primary" type="button" data-act="importpaste">Add these guests</button><button class="btn" type="button" data-act="opencsv">Open CSV file…</button>${P.guests.length?"":`<button class="btn ghost" type="button" data-act="sample">Use sample guests</button>`}</div>
     </div>
   </details>
@@ -877,8 +886,7 @@ function dupSel(){
 function parseRows(text){
   const lines=text.replace(/\r/g,"").split("\n").filter(l=>l.trim());
   if(!lines.length)return [];
-  const delim=lines.some(l=>l.includes("\t"))?"\t":",";
-  const split=l=>{if(delim==="\t")return l.split("\t").map(s=>s.trim());const out=[];let cur="",q=false;for(let i=0;i<l.length;i++){const ch=l[i];if(q){if(ch==='"'&&l[i+1]==='"'){cur+='"';i++;}else if(ch==='"')q=false;else cur+=ch;}else if(ch==='"')q=true;else if(ch===","){out.push(cur.trim());cur="";}else cur+=ch;}out.push(cur.trim());return out;};
+  const split=l=>{if(l.includes("\t"))return l.split("\t").map(s=>s.trim());const out=[];let cur="",q=false;for(let i=0;i<l.length;i++){const ch=l[i];if(q){if(ch==='"'&&l[i+1]==='"'){cur+='"';i++;}else if(ch==='"')q=false;else cur+=ch;}else if(ch==='"')q=true;else if(ch===","){out.push(cur.trim());cur="";}else cur+=ch;}out.push(cur.trim());return out;};
   let rows=lines.map(split), cols={name:0,group:1,meal:2,notes:3};
   const hdr=rows[0].map(s=>s.toLowerCase().trim());
   const isName=h=>/^(name|guest|full name|guest name)$/.test(h), isFirst=h=>/^first/.test(h), isLast=h=>/^(last|surname|family name)/.test(h);
@@ -892,15 +900,18 @@ function parseRows(text){
     });
     rows=rows.slice(1);
   }else{
-    const two=rows.filter(r=>r.length>=2&&r[1]);
-    if(two.length&&two.filter(r=>isWord(r[0])&&isWord(r[1])&&!groupish(r[1])).length>=two.length*.8)cols={first:0,last:1,group:2,meal:3,notes:4};
+    // a "yes" (or y / x / +1) after the name means the guest brings a plus one
+    rows=rows.map(r=>{const k=r.findIndex((v,i)=>i>0&&YES_RE.test((v||"").trim()));if(k<0)return r;const c=r.slice();c.splice(k,1);c.__plus=true;return c;});
+    // per line: "First, Last, …" when the first two cells are single words and the second isn't a group name; otherwise "Name, Group, Meal, Notes"
+    const FL={first:0,last:1,group:2,meal:3,notes:4};
+    rows.forEach(r=>{if(r.length>=2&&isWord(r[0])&&isWord(r[1])&&!groupish(r[1]))r.__cols=FL;});
   }
-  const at=(r,k)=>cols[k]!=null?(r[cols[k]]||"").trim():"";
+  const at=(r,k)=>{const c=r.__cols||cols;return c[k]!=null?(r[c[k]]||"").trim():"";};
   return rows.map(r=>{
     let first=at(r,"first"),last=at(r,"last");
     if(!first&&!last){const n=splitName(at(r,"name"));first=n.first;last=n.last;}
     const g=mkGuest({first,last,group:at(r,"group"),meal:at(r,"meal"),notes:at(r,"notes")});
-    if(/^(y|yes|true|1|x|✓|✔|\+1)$/i.test(at(r,"plus")))g.__plus=true;
+    if(r.__plus||YES_RE.test(at(r,"plus"))||at(r,"plus")==="1")g.__plus=true;
     return g;
   }).filter(g=>g.name);
 }
