@@ -209,7 +209,9 @@ select.add{height:38px;border:0;border-radius:12px;background:var(--fill);paddin
 .growwrap .grow-row{border-top:0;flex:1;min-width:0}
 .growwrap.plus .grow-row{padding-left:36px}
 .growwrap.plus .gt b{font-weight:550;font-style:italic;color:var(--muted)}
-.rowplus{display:flex;align-items:center;gap:6px;padding:0 16px 0 4px;font-size:12px;font-weight:650;color:var(--muted);cursor:pointer;white-space:nowrap;min-width:84px}
+.rowdel{margin-right:12px;flex:none}
+.rowdel:hover{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent)}
+.rowplus{display:flex;align-items:center;gap:6px;padding:0 8px 0 4px;font-size:12px;font-weight:650;color:var(--muted);cursor:pointer;white-space:nowrap;min-width:84px}
 .addgrid label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:650;color:var(--muted);min-width:0}
 .importbox>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:650;font-size:15px}
 .importbox>summary::-webkit-details-marker{display:none}
@@ -809,7 +811,7 @@ function renderGuestRows(){
   list.sort((a,b)=>key(a).localeCompare(key(b))||byLast(a,b));
   box.innerHTML=list.length?list.map(g=>{const t=g.seat&&tById(g.seat.t);const meta=(g.plusOf?[g.meal]:[grp(g),g.meal]).filter(Boolean).join(" · ");
     const label=g.plusOf?(isDefaultPlus(g)?"+1 guest":g.name)+" · with "+((gById(g.plusOf)||{}).name||"?"):(g.last?g.last+", "+g.first:g.first);
-    return `<div class="growwrap${g.plusOf?" plus":""}"><button class="grow-row" type="button" data-act="editguest" data-v="${g.id}"><span class="dot" style="background:${colorFor(colorKey(g))}"></span><span class="gt"><b>${esc(label)}</b>${meta?`<small>${esc(meta)}</small>`:""}</span>${t?`<span class="tag">${esc(t.name)}</span>`:`<span class="tag muted">No seat</span>`}</button>${g.plusOf?`<span class="rowplus" aria-hidden="true"></span>`:`<label class="rowplus" title="Bringing a plus one"><input type="checkbox" class="switch" data-plus="${g.id}"${plusOf(g)?" checked":""}>+1</label>`}</div>`;}).join(""):`<div class="empty">No matches.</div>`;
+    return `<div class="growwrap${g.plusOf?" plus":""}"><button class="grow-row" type="button" data-act="editguest" data-v="${g.id}"><span class="dot" style="background:${colorFor(colorKey(g))}"></span><span class="gt"><b>${esc(label)}</b>${meta?`<small>${esc(meta)}</small>`:""}</span>${t?`<span class="tag">${esc(t.name)}</span>`:`<span class="tag muted">No seat</span>`}</button>${g.plusOf?`<span class="rowplus" aria-hidden="true"></span>`:`<label class="rowplus" title="Bringing a plus one"><input type="checkbox" class="switch" data-plus="${g.id}"${plusOf(g)?" checked":""}>+1</label>`}<button class="iconbtn rowdel" type="button" data-act="delguest" data-v="${g.id}" title="${g.plusOf?"Remove this plus one":"Remove guest"}" aria-label="Remove ${esc(g.name)}">${ICON.trash}</button></div>`;}).join(""):`<div class="empty">No matches.</div>`;
 }
 
 /* ---------- render: summary ---------- */
@@ -1003,7 +1005,7 @@ document.addEventListener("click",e=>{
     case"exportcsv":exportCsv();break;
     case"clearguests":confirmSheet("Remove all guests?",`This removes all ${P.guests.length} guests and their seats. Tables stay. You can undo with ⌘Z.`,"Remove all",()=>mutate(()=>{P.guests=[];ui.armed=null;}),true);break;
     case"editguest":{const g=gById(v);if(g)editGuestSheet(g);break;}
-    case"delguest":mutate(()=>{P.guests=P.guests.filter(g=>g.id!==v&&g.plusOf!==v);});closeSheet();toast("Guest removed · ⌘Z to undo");break;
+    case"delguest":{const g=gById(v);if(!g)break;const pl=plusOf(g);const msg=g.plusOf?`Removed ${(gById(g.plusOf)||{}).name||"guest"}'s plus one`:`Removed ${g.name}${pl?" and their plus one":""}`;mutate(()=>{P.guests=P.guests.filter(x=>x.id!==v&&x.plusOf!==v);if(ui.armed===v)ui.armed=null;});closeSheet();toast(msg+" · Undo at the top");break;}
     case"unseatguest":mutate(()=>{unseatGuests([v]);});closeSheet();break;
     case"closesheet":closeSheet();break;
     case"confirmok":{const f=confirmFn;confirmFn=null;closeSheet();if(f)f();break;}
