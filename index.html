@@ -96,6 +96,7 @@ textarea.field{height:auto;min-height:120px;padding:10px 12px;resize:vertical;li
 .savestate{font-size:12px;color:var(--muted);margin-right:4px;display:inline-flex;align-items:center;gap:5px}
 .savestate::before{content:"";width:7px;height:7px;border-radius:9px;background:#5f9f5a}
 .savestate.bad::before{background:var(--danger)}
+.savestate.busy::before{background:#d39b2a}
 .view.narrow{width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
 
 /* plan */
@@ -342,6 +343,22 @@ select.add{height:38px;border:0;border-radius:12px;background:var(--fill);paddin
 (function(){
 "use strict";
 const KEY="seating.plan.v1", LKEY="seating.layouts.v1", UIKEY="seating.ui.v1";
+/* ---------- shared cloud save (Firebase Firestore) ----------
+   Paste the web app config from Firebase console → Project settings → Your apps.
+   With null, the planner saves only in this browser. */
+const FIREBASE_CONFIG={
+  apiKey:"AIzaSyC5qNC_T815qPLzCV7KttmlMyEATfxzaGs",
+  authDomain:"seating-planner-45663.firebaseapp.com",
+  projectId:"seating-planner-45663",
+  storageBucket:"seating-planner-45663.firebasestorage.app",
+  messagingSenderId:"454943868617",
+  appId:"1:454943868617:web:8b25360be28cf31406af18"
+};
+// ?plan=name opens a separate shared plan (default "main")
+const PLAN_ID=((new URLSearchParams(location.search).get("plan")||"main").toLowerCase().replace(/[^a-z0-9_-]/g,"").slice(0,40))||"main";
+const CLOUD_DOC="plans/"+PLAN_ID;
+const JOINKEY="seating.cloud.joined."+PLAN_ID;
+const FIREBASE_SDK="https://www.gstatic.com/firebasejs/10.12.2/";
 const PAL=["#e56a1a","#3f7d6e","#7b5ea7","#c24a72","#3f6fb0","#a17a14","#5f7f2f","#8b5a3c","#2f8a9a","#b5523b","#6a6fb8","#93782f"];
 const SEAT_R=9, GAP=13, GRID=6;
 const $=s=>document.querySelector(s);
@@ -434,9 +451,74 @@ function load(){
 }
 function save(){
   try{localStorage.setItem(KEY,JSON.stringify(P));saveOk=true;}catch(e){saveOk=false;}
+  pushCloud();
   renderSaveState();
 }
-function saveLayouts(){try{localStorage.setItem(LKEY,JSON.stringify(layouts));return true;}catch(e){toast("Couldn't save — browser storage is full or blocked");return false;}}
+const cloud={on:false,ref:null,lastJson:null,timer:null,pending:null,state:"local"};
+function setCloudState(st){cloud.state=st;renderSaveState();}
+function loadScript(src){return new Promise((res,rej)=>{const el=document.createElement("script");el.src=src;el.onload=res;el.onerror=rej;document.head.appendChild(el);});}
+async function startCloud(){
+  if(!FIREBASE_CONFIG)return;
+  setCloudState("connecting");
+  try{
+    await loadScript(FIREBASE_SDK+"firebase-app-compat.js");
+    await loadScript(FIREBASE_SDK+"firebase-firestore-compat.js");
+    firebase.initializeApp(FIREBASE_CONFIG);
+    cloud.ref=firebase.firestore().doc(CLOUD_DOC);
+    cloud.on=true;
+    cloud.ref.onSnapshot(snap=>{
+      if(snap.metadata.hasPendingWrites)return;
+      let joined=false;try{joined=localStorage.getItem(JOINKEY)==="1";}catch(e){}
+      if(!snap.exists){markJoined();pushCloud(true);return;}
+      const d=snap.data();
+      if(!d||typeof d.plan!=="string")return;
+      if(!joined){firstJoin(d);return;}
+      if(d.plan===cloud.lastJson){if(cloud.state!=="saving")setCloudState("saved");return;}
+      applyRemote(d);
+    },()=>setCloudState("error"));
+  }catch(e){setCloudState("error");}
+}
+function markJoined(){try{localStorage.setItem(JOINKEY,"1");}catch(e){}}
+function firstJoin(d){
+  let remote=null;try{remote=normalize(JSON.parse(d.plan));}catch(e){}
+  const localJson=JSON.stringify(P);
+  const localHasWork=P.guests.length>0&&localJson!==d.plan;
+  if(!remote||!localHasWork){markJoined();applyRemote(d);return;}
+  if(!remote.guests.length){markJoined();pushCloud(true);return;} // shared plan is still empty: share this device's work
+  cloud.joinData=d;
+  openSheet(`<h2>Which plan should this device use?</h2>
+  <p class="note" style="font-size:15px">This link now saves one shared plan for everyone. This device already has its own plan.</p>
+  <div class="laylist"><div class="lay"><div class="gt"><b>Shared plan</b><small>${remote.guests.length} guests · ${remote.tables.length} tables</small></div></div><div class="lay"><div class="gt"><b>This device's plan</b><small>${P.guests.length} guests · ${P.tables.length} tables</small></div></div></div>
+  <p class="note">Either way, this device's current plan is kept under Save &amp; layouts.</p>
+  <div class="row"><button class="btn" type="button" data-act="cloudlocal">Share this device's plan</button><button class="btn primary" type="button" data-act="cloudshared">Use shared plan</button></div>`);
+}
+function stashCopy(name,plan){layouts.push({id:uid(),name:name+" · "+new Date().toLocaleDateString(undefined,{month:"short",day:"numeric"}),savedAt:Date.now(),plan:JSON.parse(JSON.stringify(plan))});saveLayouts();}
+function busyEditing(){const a=document.activeElement;return !!(cloud.joinData||drag||(a&&a.matches&&a.matches("input:not([type=checkbox]):not([type=file]),textarea")));}
+function applyRemote(d){
+  if(busyEditing()){cloud.pending=d;return;}
+  cloud.pending=null;
+  let p;try{p=normalize(JSON.parse(d.plan));}catch(e){return;}
+  if(!p)return;
+  cloud.lastJson=d.plan;
+  P=p;try{localStorage.setItem(KEY,JSON.stringify(P));}catch(e){}
+  if(typeof d.layouts==="string"){try{layouts=JSON.parse(d.layouts)||[];localStorage.setItem(LKEY,d.layouts);}catch(e){}}
+  fixSel();renderAll();setCloudState("saved");
+}
+function flushRemote(){if(cloud.pending&&!busyEditing())applyRemote(cloud.pending);}
+function pushCloud(now){
+  if(!cloud.on||cloud.joinData)return;
+  let joined=false;try{joined=localStorage.getItem(JOINKEY)==="1";}catch(e){}
+  if(!joined)return;
+  clearTimeout(cloud.timer);
+  setCloudState("saving");
+  cloud.timer=setTimeout(()=>{
+    const json=JSON.stringify(P);cloud.lastJson=json;
+    cloud.ref.set({plan:json,layouts:JSON.stringify(layouts),updatedAt:firebase.firestore.FieldValue.serverTimestamp()})
+      .then(()=>{if(cloud.lastJson===json)setCloudState("saved");})
+      .catch(()=>setCloudState("error"));
+  },now?0:500);
+}
+function saveLayouts(){try{localStorage.setItem(LKEY,JSON.stringify(layouts));pushCloud();return true;}catch(e){toast("Couldn't save — browser storage is full or blocked");return false;}}
 function saveUI(){try{localStorage.setItem(UIKEY,JSON.stringify({tab:ui.tab,sideSort:ui.sideSort}));}catch(e){}}
 
 function mutate(fn,opts){
@@ -647,7 +729,15 @@ function renderHeader(){
   $("#undoBtn").disabled=!undoStack.length;$("#redoBtn").disabled=!redoStack.length;
   document.title=P.name+" · Seating Planner";
 }
-function renderSaveState(){const el=$("#saveState");if(!el)return;el.textContent=saveOk?"Saved on this device":"Not saved — storage blocked";el.classList.toggle("bad",!saveOk);}
+function renderSaveState(){
+  const el=$("#saveState");if(!el)return;
+  let txt=saveOk?"Saved on this device":"Not saved — storage blocked",cls=saveOk?"":"bad";
+  if(FIREBASE_CONFIG){
+    const m={connecting:["Connecting…","busy"],saving:["Saving…","busy"],saved:["Saved · shared","" ],error:["Offline · saved on this device","bad"],local:["Connecting…","busy"]}[cloud.state]||["",""];
+    txt=m[0];cls=m[1];
+  }
+  el.textContent=txt;el.classList.toggle("bad",cls==="bad");el.classList.toggle("busy",cls==="busy");
+}
 
 /* ---------- render: sidebar ---------- */
 function matchQ(g,q){if(!q)return true;q=q.toLowerCase();return [g.name,grp(g),g.meal].some(v=>v&&v.toLowerCase().includes(q));}
@@ -984,6 +1074,12 @@ document.addEventListener("click",e=>{
     case"list":ui.list=v;renderSide();break;
     case"armseated":armGuest(v);break;
     case"fixlast":{const c=lastNameCands();mutate(()=>{c.forEach(g=>{g.last=g.group.trim();g.group="";g.name=fullName(g);});});toast(`Added last names to ${c.length} guest${c.length===1?"":"s"}`);break;}
+    case"cloudshared":{const d=cloud.joinData;cloud.joinData=null;const mine=JSON.parse(JSON.stringify(P));markJoined();closeSheet();if(d)applyRemote(d);stashCopy("This device's plan (before sharing)",mine);toast("Using the shared plan · your old plan is in Save & layouts");break;}
+    case"cloudlocal":{const d=cloud.joinData;cloud.joinData=null;markJoined();closeSheet();
+      let prev=null;try{prev=normalize(JSON.parse(d.plan));}catch(e){}
+      if(d&&typeof d.layouts==="string"){try{const rl=JSON.parse(d.layouts)||[];rl.forEach(l=>{if(l&&l.plan&&!layouts.some(x=>x.id===l.id))layouts.push(l);});}catch(e){}}
+      if(prev&&prev.guests.length)stashCopy("Previous shared plan",prev);else saveLayouts();
+      save();toast("This device's plan is now the shared plan · the old one is in Save & layouts");break;}
     case"selitem":ui.sel={type:"i",id:v};renderInsp();renderCanvas();break;
     case"deselect":ui.sel=null;renderInsp();renderCanvas();break;
     case"addtable":addTable(v);break;
@@ -1155,6 +1251,8 @@ function endPointer(e){
   }
 }
 window.addEventListener("pointerup",endPointer);
+window.addEventListener("pointerup",()=>setTimeout(flushRemote,0));
+document.addEventListener("focusout",()=>setTimeout(flushRemote,0));
 window.addEventListener("pointercancel",e=>{pointers.delete(e.pointerId);pinch=null;if(drag&&drag.mode==="guest"){ghost.hidden=true;renderCanvas();}else if(drag&&drag.before){pushUndo(drag.before);save();renderAll();}drag=null;});
 stageEl.addEventListener("wheel",e=>{
   e.preventDefault();
@@ -1180,6 +1278,7 @@ document.addEventListener("keydown",e=>{
 
 /* ---------- boot ---------- */
 load();
+startCloud();
 renderPalette();
 new ResizeObserver(()=>{if(ui.tab!=="plan")return;const r=stageRect();if(!r.width)return;if(!view)fitView();renderCanvas();}).observe(document.getElementById("cvwrap"));
 renderAll();
