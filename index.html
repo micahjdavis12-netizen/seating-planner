@@ -119,6 +119,7 @@ textarea.field{height:auto;min-height:120px;padding:10px 12px;resize:vertical;li
 .phead:hover{color:var(--accent)}
 .phead span.dot{flex:none}
 .party .gchip{margin-left:6px}
+.gchip.plus .gn{font-style:italic;color:var(--muted)}
 .sidefoot{padding:8px 10px 10px;border-top:1px solid var(--line);display:flex;gap:6px}
 .sideempty{padding:24px 12px;text-align:center;color:var(--muted);font-size:14px;display:flex;flex-direction:column;gap:10px;align-items:center}
 .stage{position:relative;min-height:380px;background:var(--fill);display:flex;flex-direction:column}
@@ -199,7 +200,14 @@ select.add{height:38px;border:0;border-radius:12px;background:var(--fill);paddin
 .hline{stroke:var(--accent);stroke-width:calc(var(--px,1px) * 1.5);pointer-events:none}
 
 /* guests + summary */
-.addgrid{display:grid;grid-template-columns:2fr 1.3fr 1.3fr 1fr auto;gap:8px;align-items:end}
+.addgrid{display:grid;grid-template-columns:1.3fr 1.3fr 1.5fr 1fr auto auto;gap:8px;align-items:end}
+.addgrid label.pluschk{align-items:center;padding-bottom:7px;cursor:pointer}
+.growwrap{display:flex;align-items:center;border-top:1px solid var(--line)}
+.growwrap:first-child{border-top:0}
+.growwrap .grow-row{border-top:0;flex:1;min-width:0}
+.growwrap.plus .grow-row{padding-left:36px}
+.growwrap.plus .gt b{font-weight:550;font-style:italic;color:var(--muted)}
+.rowplus{display:flex;align-items:center;gap:6px;padding:0 16px 0 4px;font-size:12px;font-weight:650;color:var(--muted);cursor:pointer;white-space:nowrap;min-width:84px}
 .addgrid label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:650;color:var(--muted);min-width:0}
 .importbox>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:650;font-size:15px}
 .importbox>summary::-webkit-details-marker{display:none}
@@ -391,15 +399,27 @@ function normalize(p){
     if(g.party){g.group=g.party;} delete g.party;
     g.group=g.group||""; g.name=fullName(g);
   });
+  {const prev=P;P=p;try{syncPlus();}finally{P=prev||p;}}
   return p;
 }
 function fullName(g){return [g.first,g.last].map(v=>(v||"").trim()).filter(Boolean).join(" ");}
-function grp(g){const v=(g.group||"").trim();if(v)return v;const l=(g.last||"").trim();return l?l+" family":"";}
-function byLast(a,b){return (a.last||a.first||"").localeCompare(b.last||b.first||"")||(a.first||"").localeCompare(b.first||"");}
+function grp(g){const v=(g.group||"").trim();if(v)return v;if(g.plusOf){const h=gById(g.plusOf);if(h)return grp(h);}const l=(g.last||"").trim();return l?l+" family":"";}
+function sortKey(g){if(g.plusOf){const h=gById(g.plusOf);if(h)return sortKey(h)+"\uffff";}return ((g.last||g.first||"")+"\u0000"+(g.first||"")).toLowerCase();}
+function byLast(a,b){return sortKey(a).localeCompare(sortKey(b));}
 const isWord=v=>/^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’\-]*$/.test((v||"").trim());
 const groupish=v=>/family|friend|work|guest|church|team|college|school|neighbo|side|club|\+|&/i.test(v||"");
 function lastNameCands(){return P.guests.filter(g=>!(g.last||"").trim()&&(g.first||"").trim()&&isWord(g.group)&&!groupish(g.group));}
 function splitName(n){const w=String(n||"").trim().split(/\s+/).filter(Boolean);const last=w.length>1?w.pop():"";return {first:w.join(" "),last};}
+function plusOf(g){return g?P.guests.find(x=>x.plusOf===g.id):null;}
+function isDefaultPlus(g){return !!g.plusOf&&!(g.first||"").trim()&&!(g.last||"").trim();}
+function addPlus(host){if(!host||host.plusOf||plusOf(host))return null;const p=mkGuest({});p.plusOf=host.id;P.guests.push(p);syncPlus();return p;}
+function removePlus(host){const p=plusOf(host);if(p)P.guests=P.guests.filter(x=>x!==p);}
+function syncPlus(){
+  const ids=new Set(P.guests.map(g=>g.id));
+  P.guests=P.guests.filter(g=>!g.plusOf||ids.has(g.plusOf));
+  P.guests.forEach(g=>{if(g.plusOf){if(isDefaultPlus(g)){const h=gById(g.plusOf);g.name=(h?h.name:"Guest")+"'s +1";}else g.name=fullName(g);}});
+}
+function withPlus(gids){const out=[];gids.forEach(id=>{if(!out.includes(id))out.push(id);const p=plusOf(gById(id));if(p&&!out.includes(p.id))out.push(p.id);});return out;}
 function mkGuest(o){const g={id:uid(),first:(o.first||"").trim(),last:(o.last||"").trim(),group:(o.group||"").trim(),meal:(o.meal||"").trim(),notes:(o.notes||"").trim(),seat:null};g.name=fullName(g);return g;}
 function load(){
   try{P=normalize(JSON.parse(localStorage.getItem(KEY)));}catch(e){P=null;}
@@ -417,6 +437,7 @@ function saveUI(){try{localStorage.setItem(UIKEY,JSON.stringify({tab:ui.tab}));}
 function mutate(fn,opts){
   const before=JSON.stringify(P);
   fn();
+  syncPlus();
   if(JSON.stringify(P)!==before){undoStack.push(before);if(undoStack.length>100)undoStack.shift();redoStack=[];}
   save();
   if(!(opts&&opts.quiet))renderAll();
@@ -508,15 +529,23 @@ function placeGuests(gids,tid,start){
   if(gids.length===1){
     let i=start;
     if(i==null){const f=freeSeats(t);if(!f.length){toast(`${t.name} is full`);return;}i=f[0];}
-    seatOne(gids[0],tid,i);return;
+    seatOne(gids[0],tid,i);
+    const host=gById(gids[0]),pl=plusOf(host);
+    if(pl&&!(pl.seat&&pl.seat.t===tid)){
+      const n=t.seats,f=freeSeats(t);
+      if(f.length){f.sort((a,b)=>{const da=Math.min((a-i+n)%n,(i-a+n)%n),db=Math.min((b-i+n)%n,(i-b+n)%n);return da-db||((a-i+n)%n)-((b-i+n)%n);});pl.seat={t:tid,i:f[0]};}
+      else{pl.seat=null;toast(`No open seat for ${host.name}'s +1 at ${t.name}`);}
+    }
+    return;
   }
+  gids=withPlus(gids);
   const f=freeSeats(t),n=t.seats,s=start==null?0:start;
   f.sort((a,b)=>((a-s+n)%n)-((b-s+n)%n));
   const k=Math.min(f.length,gids.length);
   for(let j=0;j<k;j++)seatOne(gids[j],tid,f[j]);
   if(k<gids.length)toast(k?`Only ${k} of ${gids.length} fit at ${t.name}`:`${t.name} is full`);
 }
-function unseatGuests(gids){gids.forEach(id=>{const g=gById(id);if(g)g.seat=null;});}
+function unseatGuests(gids){withPlus(gids).forEach(id=>{const g=gById(id);if(g)g.seat=null;});}
 function trimSeats(t){P.guests.forEach(g=>{if(g.seat&&g.seat.t===t.id&&g.seat.i>=t.seats)g.seat=null;});}
 
 /* ---------- colors ---------- */
@@ -572,7 +601,7 @@ function renderCanvas(){
     g.seats.forEach(([sx,sy],i)=>{
       const gu=sm.get(t.id+":"+i);if(gu)filled++;
       const armed=gu&&ui.armed===gu.id;
-      seats+=`<g class="seat${gu?" full":""}${armed?" armed":""}" data-tid="${t.id}" data-si="${i}"><circle cx="${sx}" cy="${sy}" r="${SEAT_R}"${gu?` style="fill:${colorFor(colorKey(gu))}"`:""}/>${gu?`<text x="${sx}" y="${sy}" transform="rotate(${-t.rot} ${sx} ${sy})">${esc(initials(gu.name))}</text><title>${esc(gu.name)}${gu.meal?" · "+esc(gu.meal):""}</title>`:""}</g>`;
+      seats+=`<g class="seat${gu?" full":""}${armed?" armed":""}" data-tid="${t.id}" data-si="${i}"><circle cx="${sx}" cy="${sy}" r="${SEAT_R}"${gu?` style="fill:${colorFor(colorKey(gu))}"`:""}/>${gu?`<text x="${sx}" y="${sy}" transform="rotate(${-t.rot} ${sx} ${sy})">${esc((isDefaultPlus(gu)?"+1":initials(gu.name)))}</text><title>${esc(gu.name)}${gu.meal?" · "+esc(gu.meal):""}</title>`:""}</g>`;
     });
     const full=filled>=t.seats;
     const twoLine=g.h>=40;
@@ -617,7 +646,8 @@ function renderSaveState(){const el=$("#saveState");if(!el)return;el.textContent
 /* ---------- render: sidebar ---------- */
 function matchQ(g,q){if(!q)return true;q=q.toLowerCase();return [g.name,grp(g),g.meal].some(v=>v&&v.toLowerCase().includes(q));}
 function chip(g,extra){
-  return `<div class="gchip${ui.armed===g.id?" armed":""}" data-gid="${g.id}"><span class="dot" style="background:${colorFor(colorKey(g))}"></span><span class="gn">${esc(g.name)}</span>${extra||(g.meal?`<span class="gm">${esc(g.meal)}</span>`:"")}</div>`;
+  const pl=plusOf(g);
+  return `<div class="gchip${ui.armed===g.id?" armed":""}${g.plusOf?" plus":""}" data-gid="${g.id}"><span class="dot" style="background:${colorFor(colorKey(g))}"></span><span class="gn">${esc(g.name)}</span>${pl&&!extra?`<span class="tag" title="Brings a plus one, seated together">+1</span>`:""}${extra||(g.meal?`<span class="gm">${esc(g.meal)}</span>`:"")}</div>`;
 }
 function renderSide(){
   const s=stats();
@@ -640,7 +670,7 @@ function renderList(){
     box.innerHTML=fixBox+list.length?list.map(g=>{const t=tById(g.seat.t);return chip(g,`<span class="tag muted">${esc(t?t.name:"?")}</span>`);}).join(""):`<div class="sideempty">${q?"No matches.":"Nobody seated yet. Drag a guest onto a seat."}</div>`;
     return;
   }
-  const list=P.guests.filter(g=>!g.seat&&matchQ(g,q)).sort((a,b)=>(grp(a)||"~").localeCompare(grp(b)||"~")||byLast(a,b));
+  const list=P.guests.filter(g=>!g.seat&&matchQ(g,q)&&!(g.plusOf&&gById(g.plusOf)&&!gById(g.plusOf).seat)).sort((a,b)=>(grp(a)||"~").localeCompare(grp(b)||"~")||byLast(a,b));
   if(!list.length){box.innerHTML=fixBox+`<div class="sideempty">${q?"No matches.":"Everyone has a seat 🎉"}</div>`;return;}
   const parties=new Map(),out=[];
   list.forEach(g=>{const k=grp(g);if(k){if(!parties.has(k)){parties.set(k,[]);out.push({party:k});}parties.get(k).push(g);}else out.push({g});});
@@ -722,13 +752,14 @@ function renderGuests(){
       <label>Last name<input class="field" name="last" placeholder="Smith"></label>
       <label>Group / family<input class="field" name="group" list="dlGroup" placeholder="Smith family"></label>
       <label>Meal<input class="field" name="meal" list="dlMeal" placeholder="Chicken"></label>
+      <label class="pluschk"><input type="checkbox" class="switch" name="plus">+1</label>
       <button class="btn primary" type="submit">Add</button>
     </div>
   </form>
   <details class="card pad importbox" ${P.guests.length?"":"open"}>
     <summary>${ICON.chev}Paste or import a list</summary>
     <div class="importbody">
-      <p class="note">One guest per line: <b>Name, Group, Meal, Notes</b> — or <b>First, Last, Group, Meal</b>. Only the name is required. If you leave the group blank, guests are grouped by last name (“Smith family”). You can copy columns straight from a spreadsheet, or open a CSV file; a header row with First / Last / Group / Meal columns works too.</p>
+      <p class="note">One guest per line: <b>Name, Group, Meal, Notes</b> — or <b>First, Last, Group, Meal</b>. Spreadsheets with a “Plus one” column (yes / x) add plus ones automatically. Only the name is required. If you leave the group blank, guests are grouped by last name (“Smith family”). You can copy columns straight from a spreadsheet, or open a CSV file; a header row with First / Last / Group / Meal columns works too.</p>
       <textarea class="field" id="pasteBox" placeholder="Jordan Smith, Smith family, Chicken&#10;Taylor Smith, Smith family, Fish&#10;Alex Kim, Bride's friends"></textarea>
       <div class="btnrow"><button class="btn primary" type="button" data-act="importpaste">Add these guests</button><button class="btn" type="button" data-act="opencsv">Open CSV file…</button>${P.guests.length?"":`<button class="btn ghost" type="button" data-act="sample">Use sample guests</button>`}</div>
     </div>
@@ -748,8 +779,9 @@ function renderGuestRows(){
   const list=P.guests.filter(g=>matchQ(g,q));
   const by=ui.gsort==="party"?"group":ui.gsort, key=g=>by==="table"?(g.seat?String(to.get(g.seat.t)).padStart(4,"0")+String(g.seat.i).padStart(3,"0"):"zzzz"):by==="group"?(grp(g)||"~"):"";
   list.sort((a,b)=>key(a).localeCompare(key(b))||byLast(a,b));
-  box.innerHTML=list.length?list.map(g=>{const t=g.seat&&tById(g.seat.t);const meta=[grp(g),g.meal].filter(Boolean).join(" · ");
-    return `<button class="grow-row" type="button" data-act="editguest" data-v="${g.id}"><span class="dot" style="background:${colorFor(colorKey(g))}"></span><span class="gt"><b>${esc(g.last?g.last+", "+g.first:g.first)}</b>${meta?`<small>${esc(meta)}</small>`:""}</span>${t?`<span class="tag">${esc(t.name)}</span>`:`<span class="tag muted">No seat</span>`}</button>`;}).join(""):`<div class="empty">No matches.</div>`;
+  box.innerHTML=list.length?list.map(g=>{const t=g.seat&&tById(g.seat.t);const meta=(g.plusOf?[g.meal]:[grp(g),g.meal]).filter(Boolean).join(" · ");
+    const label=g.plusOf?(isDefaultPlus(g)?"+1 guest":g.name)+" · with "+((gById(g.plusOf)||{}).name||"?"):(g.last?g.last+", "+g.first:g.first);
+    return `<div class="growwrap${g.plusOf?" plus":""}"><button class="grow-row" type="button" data-act="editguest" data-v="${g.id}"><span class="dot" style="background:${colorFor(colorKey(g))}"></span><span class="gt"><b>${esc(label)}</b>${meta?`<small>${esc(meta)}</small>`:""}</span>${t?`<span class="tag">${esc(t.name)}</span>`:`<span class="tag muted">No seat</span>`}</button>${g.plusOf?`<span class="rowplus" aria-hidden="true"></span>`:`<label class="rowplus" title="Bringing a plus one"><input type="checkbox" class="switch" data-plus="${g.id}"${plusOf(g)?" checked":""}>+1</label>`}</div>`;}).join(""):`<div class="empty">No matches.</div>`;
 }
 
 /* ---------- render: summary ---------- */
@@ -835,6 +867,7 @@ function parseRows(text){
     cols={};
     hdr.forEach((h,i)=>{
       if(isName(h))cols.name=i;else if(isFirst(h))cols.first=i;else if(isLast(h))cols.last=i;
+      else if(/plus|\+ ?1|with guest/.test(h))cols.plus=i;
       else if(/party|household|family|group|side|relation/.test(h)){if(cols.group==null)cols.group=i;}
       else if(/meal|entree|entrée|food|dinner/.test(h))cols.meal=i;else if(/note|diet|allerg/.test(h))cols.notes=i;
     });
@@ -847,18 +880,21 @@ function parseRows(text){
   return rows.map(r=>{
     let first=at(r,"first"),last=at(r,"last");
     if(!first&&!last){const n=splitName(at(r,"name"));first=n.first;last=n.last;}
-    return mkGuest({first,last,group:at(r,"group"),meal:at(r,"meal"),notes:at(r,"notes")});
+    const g=mkGuest({first,last,group:at(r,"group"),meal:at(r,"meal"),notes:at(r,"notes")});
+    if(/^(y|yes|true|1|x|✓|✔|\+1)$/i.test(at(r,"plus")))g.__plus=true;
+    return g;
   }).filter(g=>g.name);
 }
 function importGuests(list){
   if(!list.length){toast("No guests found in that text");return;}
-  mutate(()=>{P.guests.push(...list);});
-  toast(`Added ${list.length} guest${list.length===1?"":"s"}`);
+  let plus=0;
+  mutate(()=>{P.guests.push(...list);list.forEach(g=>{if(g.__plus){delete g.__plus;addPlus(g);plus++;}});});
+  toast(`Added ${list.length} guest${list.length===1?"":"s"}${plus?` + ${plus} plus one${plus===1?"":"s"}`:""}`);
 }
 function csvCell(v){v=String(v==null?"":v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}
 function exportCsv(){
-  const rows=[["First","Last","Group","Meal","Table","Seat","Notes"]];
-  P.guests.slice().sort(byLast).forEach(g=>{const t=g.seat&&tById(g.seat.t);rows.push([g.first,g.last,grp(g),g.meal,t?t.name:"",t?g.seat.i+1:"",g.notes]);});
+  const rows=[["First","Last","Group","Meal","Plus one of","Table","Seat","Notes"]];
+  P.guests.slice().sort(byLast).forEach(g=>{const t=g.seat&&tById(g.seat.t);rows.push([isDefaultPlus(g)?"Guest":g.first,g.last,grp(g),g.meal,g.plusOf?((gById(g.plusOf)||{}).name||""):"",t?t.name:"",t?g.seat.i+1:"",g.notes]);});
   download(fileBase()+"-guests.csv",rows.map(r=>r.map(csvCell).join(",")).join("\n"),"text/csv");
 }
 function fileBase(){return (P.name||"seating").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"seating";}
@@ -888,11 +924,14 @@ function layoutsSheet(){
   <div class="row"><button class="btn ghost danger" type="button" data-act="newplan">Start a new plan</button><button class="btn" type="button" data-act="closesheet">Done</button></div>`);
 }
 function editGuestSheet(g){
-  openSheet(`${datalists()}<h2>Edit guest</h2><form data-form="editguest" data-v="${g.id}" autocomplete="off" style="display:flex;flex-direction:column;gap:10px">
-  <div class="row"><label style="flex:1">First name<input class="field" name="first" value="${esc(g.first)}" required autofocus></label><label style="flex:1">Last name<input class="field" name="last" value="${esc(g.last)}"></label></div>
-  <label>Group / family<input class="field" name="group" list="dlGroup" value="${esc(g.group)}" placeholder="${esc(g.last?g.last+" family (from last name)":"Bride's friends")}"></label>
+  const host=g.plusOf&&gById(g.plusOf),pl=plusOf(g);
+  openSheet(`${datalists()}<h2>${host?`Plus one of ${esc(host.name)}`:"Edit guest"}</h2><form data-form="editguest" data-v="${g.id}" autocomplete="off" style="display:flex;flex-direction:column;gap:10px">
+  ${host?`<p class="note">Leave the name blank if you don't know it yet; they'll show as “${esc(host.name)}'s +1”.</p>`:""}
+  <div class="row"><label style="flex:1">First name<input class="field" name="first" value="${esc(g.first)}"${host?"":" required"} autofocus></label><label style="flex:1">Last name<input class="field" name="last" value="${esc(g.last)}"></label></div>
+  ${host?"":`<label>Group / family<input class="field" name="group" list="dlGroup" value="${esc(g.group)}" placeholder="${esc(g.last?g.last+" family (from last name)":"Bride's friends")}"></label>`}
   <label>Meal<input class="field" name="meal" list="dlMeal" value="${esc(g.meal)}"></label>
   <label>Notes<input class="field" name="notes" value="${esc(g.notes)}" placeholder="Allergies, wheelchair access, high chair…"></label>
+  ${host?"":`<div class="irow" style="font-size:15px"><span style="color:var(--ink)">Bringing a plus one</span><input type="checkbox" class="switch" name="plus" aria-label="Bringing a plus one"${pl?" checked":""}></div>`}
   ${g.seat?`<p class="note">Seated at ${esc((tById(g.seat.t)||{}).name||"?")}, seat ${g.seat.i+1}.</p>`:""}
   <div class="row"><button class="btn danger ghost" type="button" data-act="delguest" data-v="${g.id}">Remove</button>${g.seat?`<button class="btn" type="button" data-act="unseatguest" data-v="${g.id}">Unseat</button>`:""}<button class="btn primary" type="submit">Save</button></div></form>`);
 }
@@ -934,7 +973,7 @@ document.addEventListener("click",e=>{
     case"exportcsv":exportCsv();break;
     case"clearguests":confirmSheet("Remove all guests?",`This removes all ${P.guests.length} guests and their seats. Tables stay. You can undo with ⌘Z.`,"Remove all",()=>mutate(()=>{P.guests=[];ui.armed=null;}),true);break;
     case"editguest":{const g=gById(v);if(g)editGuestSheet(g);break;}
-    case"delguest":mutate(()=>{P.guests=P.guests.filter(g=>g.id!==v);});closeSheet();toast("Guest removed · ⌘Z to undo");break;
+    case"delguest":mutate(()=>{P.guests=P.guests.filter(g=>g.id!==v&&g.plusOf!==v);});closeSheet();toast("Guest removed · ⌘Z to undo");break;
     case"unseatguest":mutate(()=>{unseatGuests([v]);});closeSheet();break;
     case"closesheet":closeSheet();break;
     case"confirmok":{const f=confirmFn;confirmFn=null;closeSheet();if(f)f();break;}
@@ -953,8 +992,8 @@ document.addEventListener("submit",e=>{
   const d=Object.fromEntries(new FormData(f).entries());
   switch(f.dataset.form){
     case"quick":{const n=(d.name||"").trim();if(!n)return;mutate(()=>{P.guests.push(mkGuest(splitName(n)));});const i=$("#side input[name=name]");if(i)i.focus();break;}
-    case"addguest":{const g=mkGuest(d);if(!g.name)return;mutate(()=>{P.guests.push(g);});toast(`Added ${g.name}`);const i=$("#view-guests input[name=first]");if(i)i.focus();break;}
-    case"editguest":{const g=gById(f.dataset.v);if(!g)return;mutate(()=>{g.first=(d.first||"").trim()||g.first;g.last=(d.last||"").trim();g.group=(d.group||"").trim();g.meal=(d.meal||"").trim();g.notes=(d.notes||"").trim();g.name=fullName(g);});closeSheet();break;}
+    case"addguest":{const g=mkGuest(d);if(!g.name)return;mutate(()=>{P.guests.push(g);if(d.plus)addPlus(g);});toast(`Added ${g.name}${d.plus?" + plus one":""}`);const i=$("#view-guests input[name=first]");if(i)i.focus();break;}
+    case"editguest":{const g=gById(f.dataset.v);if(!g)return;mutate(()=>{g.first=g.plusOf?(d.first||"").trim():((d.first||"").trim()||g.first);g.last=(d.last||"").trim();if(!g.plusOf)g.group=(d.group||"").trim();g.meal=(d.meal||"").trim();g.notes=(d.notes||"").trim();g.name=fullName(g);if(!g.plusOf){if(d.plus)addPlus(g);else removePlus(g);}});closeSheet();break;}
     case"rename":{const n=(d.name||"").trim();if(n)mutate(()=>{P.name=n;});closeSheet();break;}
     case"savelayout":{const n=(d.name||"").trim()||P.name;layouts.push({id:uid(),name:n,savedAt:Date.now(),plan:JSON.parse(JSON.stringify(P))});if(saveLayouts()){toast(`Saved “${n}”`);layoutsSheet();}break;}
   }
@@ -970,6 +1009,7 @@ document.addEventListener("input",e=>{
 });
 document.addEventListener("change",e=>{
   const t=e.target,f=t.dataset.f;
+  if(t.dataset.plus){const g=gById(t.dataset.plus);if(g){mutate(()=>{if(t.checked)addPlus(g);else removePlus(g);});toast(t.checked?`Added a plus one for ${g.name}`:`Removed ${g.name}'s plus one`);}return;}
   if(t.id==="guestSort"){ui.gsort=t.value;renderGuestRows();return;}
   if(t.id==="addItem"){if(t.value)addItem(t.value);t.value="";return;}
   if(t.id==="fileCsv"){const file=t.files[0];t.value="";if(!file)return;file.text().then(txt=>importGuests(parseRows(txt)));return;}
@@ -1020,7 +1060,7 @@ document.getElementById("side").addEventListener("pointerdown",e=>{
   if(!c&&!p)return;
   e.preventDefault();
   if(c)drag={mode:"gpend",gid:c.dataset.gid,sx:e.clientX,sy:e.clientY};
-  else{const party=p.dataset.party;const gids=P.guests.filter(g=>!g.seat&&grp(g)===party).map(g=>g.id);drag={mode:"ppend",gids,label:`${party} (${gids.length})`,sx:e.clientX,sy:e.clientY};}
+  else{const party=p.dataset.party;const gids=P.guests.filter(g=>!g.seat&&grp(g)===party).sort(byLast).map(g=>g.id);drag={mode:"ppend",gids,label:`${party} (${gids.length})`,sx:e.clientX,sy:e.clientY};}
 });
 const stageEl=document.getElementById("cv");
 stageEl.addEventListener("pointerdown",e=>{
