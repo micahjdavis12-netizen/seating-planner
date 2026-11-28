@@ -117,6 +117,7 @@ textarea.field{height:auto;min-height:120px;padding:10px 12px;resize:vertical;li
 .phead{display:flex;align-items:center;gap:8px;padding:7px 10px 3px;font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}
 .phead span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .phead:hover{color:var(--accent)}
+.phead span.dot{flex:none}
 .party .gchip{margin-left:6px}
 .sidefoot{padding:8px 10px 10px;border-top:1px solid var(--line);display:flex;gap:6px}
 .sideempty{padding:24px 12px;text-align:center;color:var(--muted);font-size:14px;display:flex;flex-direction:column;gap:10px;align-items:center}
@@ -384,8 +385,19 @@ function freshPlan(){
 function normalize(p){
   if(!p||typeof p!=="object"||!Array.isArray(p.tables))return null;
   p.room=p.room||{w:840,h:540}; p.items=p.items||[]; p.guests=p.guests||[]; p.colors=p.colors||{}; p.colorBy=p.colorBy||"group"; p.name=p.name||"Our Wedding";
+  if(p.colorBy==="party")p.colorBy="group";
+  p.guests.forEach(g=>{
+    if(g.first==null&&g.last==null){const w=String(g.name||"").trim().split(/\s+/).filter(Boolean);g.last=w.length>1?w.pop():"";g.first=w.join(" ");}
+    if(g.party){g.group=g.party;} delete g.party;
+    g.group=g.group||""; g.name=fullName(g);
+  });
   return p;
 }
+function fullName(g){return [g.first,g.last].map(v=>(v||"").trim()).filter(Boolean).join(" ");}
+function grp(g){const v=(g.group||"").trim();if(v)return v;const l=(g.last||"").trim();return l?l+" family":"";}
+function byLast(a,b){return (a.last||a.first||"").localeCompare(b.last||b.first||"")||(a.first||"").localeCompare(b.first||"");}
+function splitName(n){const w=String(n||"").trim().split(/\s+/).filter(Boolean);const last=w.length>1?w.pop():"";return {first:w.join(" "),last};}
+function mkGuest(o){const g={id:uid(),first:(o.first||"").trim(),last:(o.last||"").trim(),group:(o.group||"").trim(),meal:(o.meal||"").trim(),notes:(o.notes||"").trim(),seat:null};g.name=fullName(g);return g;}
 function load(){
   try{P=normalize(JSON.parse(localStorage.getItem(KEY)));}catch(e){P=null;}
   if(!P)P=freshPlan();
@@ -505,7 +517,7 @@ function unseatGuests(gids){gids.forEach(id=>{const g=gById(id);if(g)g.seat=null
 function trimSeats(t){P.guests.forEach(g=>{if(g.seat&&g.seat.t===t.id&&g.seat.i>=t.seats)g.seat=null;});}
 
 /* ---------- colors ---------- */
-function colorKey(g){const f=P.colorBy;return f==="meal"?g.meal:f==="party"?g.party:g.group;}
+function colorKey(g){return P.colorBy==="meal"?g.meal:grp(g);}
 function colorFor(val){
   if(!val)return "#8f887c";
   const k=P.colorBy+":"+val.trim().toLowerCase();
@@ -600,7 +612,7 @@ function renderHeader(){
 function renderSaveState(){const el=$("#saveState");if(!el)return;el.textContent=saveOk?"Saved on this device":"Not saved — storage blocked";el.classList.toggle("bad",!saveOk);}
 
 /* ---------- render: sidebar ---------- */
-function matchQ(g,q){if(!q)return true;q=q.toLowerCase();return [g.name,g.party,g.group,g.meal].some(v=>v&&v.toLowerCase().includes(q));}
+function matchQ(g,q){if(!q)return true;q=q.toLowerCase();return [g.name,grp(g),g.meal].some(v=>v&&v.toLowerCase().includes(q));}
 function chip(g,extra){
   return `<div class="gchip${ui.armed===g.id?" armed":""}" data-gid="${g.id}"><span class="dot" style="background:${colorFor(colorKey(g))}"></span><span class="gn">${esc(g.name)}</span>${extra||(g.meal?`<span class="gm">${esc(g.meal)}</span>`:"")}</div>`;
 }
@@ -619,19 +631,19 @@ function renderList(){
   if(!P.guests.length){box.innerHTML=`<div class="sideempty">No guests yet.<button class="btn small" type="button" data-act="tab" data-v="guests">Add or import guests</button><button class="btn small ghost" type="button" data-act="sample">Try sample guests</button></div>`;return;}
   const q=ui.q.trim();
   if(ui.list==="seated"){
-    const list=P.guests.filter(g=>g.seat&&matchQ(g,q)).sort((a,b)=>a.name.localeCompare(b.name));
+    const list=P.guests.filter(g=>g.seat&&matchQ(g,q)).sort(byLast);
     box.innerHTML=list.length?list.map(g=>{const t=tById(g.seat.t);return chip(g,`<span class="tag muted">${esc(t?t.name:"?")}</span>`);}).join(""):`<div class="sideempty">${q?"No matches.":"Nobody seated yet. Drag a guest onto a seat."}</div>`;
     return;
   }
-  const list=P.guests.filter(g=>!g.seat&&matchQ(g,q));
+  const list=P.guests.filter(g=>!g.seat&&matchQ(g,q)).sort((a,b)=>(grp(a)||"~").localeCompare(grp(b)||"~")||byLast(a,b));
   if(!list.length){box.innerHTML=`<div class="sideempty">${q?"No matches.":"Everyone has a seat 🎉"}</div>`;return;}
   const parties=new Map(),out=[];
-  list.forEach(g=>{const k=(g.party||"").trim();if(k){if(!parties.has(k)){parties.set(k,[]);out.push({party:k});}parties.get(k).push(g);}else out.push({g});});
+  list.forEach(g=>{const k=grp(g);if(k){if(!parties.has(k)){parties.set(k,[]);out.push({party:k});}parties.get(k).push(g);}else out.push({g});});
   box.innerHTML=out.map(o=>{
     if(o.g)return chip(o.g);
     const m=parties.get(o.party);
     if(m.length===1)return chip(m[0]);
-    return `<div class="party"><div class="phead" data-party="${esc(o.party)}" title="Drag to seat this party together"><span>${esc(o.party)}</span>${m.length} · drag all</div>${m.map(g=>chip(g)).join("")}</div>`;
+    return `<div class="party"><div class="phead" data-party="${esc(o.party)}" title="Drag to seat this group together"><span class="dot" style="background:${colorFor(colorKey(m[0]))}"></span><span>${esc(o.party)}</span>${m.length} · drag all</div>${m.map(g=>chip(g)).join("")}</div>`;
   }).join("");
 }
 
@@ -656,6 +668,7 @@ function renderInsp(){
     ${t.kind==="rect"?`<label class="irow"><span>Seats on the ends</span><input type="checkbox" class="switch" data-f="t.ends"${t.ends?" checked":""}></label>`:""}
     <div class="irow"><span>Rotate</span><div class="stepper"><button type="button" data-act="rot" data-v="-15" aria-label="Rotate left">${ICON.ccw}</button><span>${t.rot}°</span><button type="button" data-act="rot" data-v="15" aria-label="Rotate right">${ICON.cw}</button></div></div>
     ${t.seats>cap?`<p class="warn">Tight: a ${esc(fmtSize(t,s))} comfortably fits about ${cap}. Pick a bigger size or fewer seats.</p>`:`<p class="note">${seated} of ${t.seats} seated · fits about ${cap} comfortably</p>`}
+    ${seated?`<p class="sectionhead" style="padding:4px 2px 0">Seated here</p><div class="itemlist">${t.seats?Array.from({length:t.seats},(_,i)=>occupant(t.id,i)).map((g,i)=>g?`<button class="itemrow" type="button" data-act="armseated" data-v="${g.id}" aria-pressed="${ui.armed===g.id}"><span class="dot" style="background:${colorFor(colorKey(g))}"></span><span class="gn">${esc(g.name)}</span><small>${g.meal?esc(g.meal)+" · ":""}seat ${i+1}</small></button>`:"").join(""):""}</div>`:""}
     <div class="iacts"><button class="btn small" type="button" data-act="dup">${ICON.dup}Duplicate</button>${seated?`<button class="btn small" type="button" data-act="clearseats">Clear seats</button>`:""}<button class="btn small danger" type="button" data-act="del">${ICON.trash}Delete</button></div>`;
   }}else if(sel&&sel.type==="i"){const it=iById(sel.id);if(it){
     h+=`<div class="ihead"><input class="field" data-f="i.label" value="${esc(it.label)}" aria-label="Label"></div>
@@ -665,7 +678,7 @@ function renderInsp(){
     <p class="note">Drag the corner squares to resize.</p>
     <div class="iacts"><button class="btn small" type="button" data-act="dup">${ICON.dup}Duplicate</button><button class="btn small danger" type="button" data-act="del">${ICON.trash}Delete</button></div>`;
   }}else{
-    h+=`<div class="selempty"><b>Nothing selected</b>Click a table or room item on the layout to edit it here.<br><br>Drag a guest onto a seat, or click a guest and then a seat. Drag a party's header to seat them together. Drag empty space to pan; ⌘/Ctrl + scroll or pinch to zoom.</div>`;
+    h+=`<div class="selempty"><b>Nothing selected</b>Click a table or room item on the layout to edit it here.<br><br>Drag a guest onto a seat, or click a guest and then a seat. Drag a group's header to seat them together. Drag empty space to pan; ⌘/Ctrl + scroll or pinch to zoom.</div>`;
   }
   const kind=sel&&sel.type==="t"?"Table":sel&&sel.type==="i"?"Room item":"Selection";
   h=`<div class="panelhead"><p class="sectionhead">${kind}</p>${sel?`<button class="btn small ghost" type="button" data-act="deselect">Done</button>`:""}</div>`+h;
@@ -679,7 +692,7 @@ function renderRoom(){
   $("#roomcard").innerHTML=`<div class="panelhead"><p class="sectionhead">Room</p></div>
     <div class="irow"><span>Width (ft)</span><input class="field num" type="number" min="10" max="400" step="1" data-f="r.w" value="${Math.round(P.room.w/12*10)/10}"></div>
     <div class="irow"><span>Length (ft)</span><input class="field num" type="number" min="10" max="400" step="1" data-f="r.h" value="${Math.round(P.room.h/12*10)/10}"></div>
-    <div class="irow"><span>Color seats by</span><select class="field" data-f="colorBy"><option value="group"${P.colorBy==="group"?" selected":""}>Group</option><option value="meal"${P.colorBy==="meal"?" selected":""}>Meal</option><option value="party"${P.colorBy==="party"?" selected":""}>Party</option></select></div>
+    <div class="irow"><span>Color seats by</span><select class="field" data-f="colorBy"><option value="group"${P.colorBy==="group"?" selected":""}>Group / family</option><option value="meal"${P.colorBy==="meal"?" selected":""}>Meal</option></select></div>
     ${leg.length?`<div class="legend">${leg.map(([v,c])=>`<div><span class="dot" style="background:${colorFor(v)}"></span>${esc(v)}<span class="c">${c}</span></div>`).join("")}</div>`:""}
     <p class="sectionhead" style="padding-top:4px">Room items</p>
     ${P.items.length?`<div class="itemlist">${P.items.map(it=>`<button class="itemrow" type="button" data-act="selitem" data-v="${it.id}" aria-pressed="${selId===it.id}"><span class="sw"></span><span class="gn">${esc(it.label)}</span><small>${Math.round(it.w/12*10)/10} × ${Math.round(it.h/12*10)/10} ft</small></button>`).join("")}</div>`:`<p class="note">No room items yet.</p>`}
@@ -688,10 +701,11 @@ function renderRoom(){
 
 /* ---------- render: guests view ---------- */
 function datalists(){
-  const groups=new Set(["Bride's family","Groom's family","Bride's friends","Groom's friends","Family friends","Work"]),meals=new Set(["Chicken","Beef","Fish","Vegetarian","Vegan","Kids meal"]),parties=new Set();
-  P.guests.forEach(g=>{if(g.group)groups.add(g.group);if(g.meal)meals.add(g.meal);if(g.party)parties.add(g.party);});
+  const groups=new Set(),meals=new Set(["Chicken","Beef","Fish","Vegetarian","Vegan","Kids meal"]);
+  P.guests.forEach(g=>{const v=grp(g);if(v)groups.add(v);if(g.meal)meals.add(g.meal);});
+  ["Bride's friends","Groom's friends","Family friends","Work"].forEach(v=>groups.add(v));
   const o=s=>[...s].map(v=>`<option value="${esc(v)}">`).join("");
-  return `<datalist id="dlGroup">${o(groups)}</datalist><datalist id="dlMeal">${o(meals)}</datalist><datalist id="dlParty">${o(parties)}</datalist>`;
+  return `<datalist id="dlGroup">${o(groups)}</datalist><datalist id="dlMeal">${o(meals)}</datalist>`;
 }
 function renderGuests(){
   const s=stats();
@@ -699,9 +713,9 @@ function renderGuests(){
   <form class="card pad" data-form="addguest" autocomplete="off">
     <div class="cardhead"><h2>Add a guest</h2></div>
     <div class="addgrid">
-      <label>Name<input class="field" name="name" required placeholder="Jordan Smith"></label>
-      <label>Party / household<input class="field" name="party" list="dlParty" placeholder="Smith family"></label>
-      <label>Group<input class="field" name="group" list="dlGroup" placeholder="Bride's family"></label>
+      <label>First name<input class="field" name="first" required placeholder="Jordan"></label>
+      <label>Last name<input class="field" name="last" placeholder="Smith"></label>
+      <label>Group / family<input class="field" name="group" list="dlGroup" placeholder="Smith family"></label>
       <label>Meal<input class="field" name="meal" list="dlMeal" placeholder="Chicken"></label>
       <button class="btn primary" type="submit">Add</button>
     </div>
@@ -709,14 +723,14 @@ function renderGuests(){
   <details class="card pad importbox" ${P.guests.length?"":"open"}>
     <summary>${ICON.chev}Paste or import a list</summary>
     <div class="importbody">
-      <p class="note">One guest per line: <b>Name, Party, Group, Meal, Notes</b>. Only the name is required. You can copy columns straight from a spreadsheet, or open a CSV file. A header row with those column names is fine too.</p>
-      <textarea class="field" id="pasteBox" placeholder="Jordan Smith, Smith family, Bride's family, Chicken&#10;Taylor Smith, Smith family, Bride's family, Fish&#10;Alex Kim"></textarea>
+      <p class="note">One guest per line: <b>Name, Group, Meal, Notes</b>. Only the name is required. If you leave the group blank, guests are grouped by last name (“Smith family”). You can copy columns straight from a spreadsheet, or open a CSV file; a header row with First / Last / Group / Meal columns works too.</p>
+      <textarea class="field" id="pasteBox" placeholder="Jordan Smith, Smith family, Chicken&#10;Taylor Smith, Smith family, Fish&#10;Alex Kim, Bride's friends"></textarea>
       <div class="btnrow"><button class="btn primary" type="button" data-act="importpaste">Add these guests</button><button class="btn" type="button" data-act="opencsv">Open CSV file…</button>${P.guests.length?"":`<button class="btn ghost" type="button" data-act="sample">Use sample guests</button>`}</div>
     </div>
   </details>
   <p class="sectionhead">${s.guests} guests · ${s.unseated} without a seat</p>
-  <div class="listtools"><input class="field" type="search" id="guestQ" placeholder="Search name, party, group, meal" value="${esc(ui.gq)}" autocomplete="off">
-    <select class="field" id="guestSort" aria-label="Sort"><option value="name"${ui.gsort==="name"?" selected":""}>By name</option><option value="party"${ui.gsort==="party"?" selected":""}>By party</option><option value="group"${ui.gsort==="group"?" selected":""}>By group</option><option value="table"${ui.gsort==="table"?" selected":""}>By table</option></select></div>
+  <div class="listtools"><input class="field" type="search" id="guestQ" placeholder="Search name, group, meal" value="${esc(ui.gq)}" autocomplete="off">
+    <select class="field" id="guestSort" aria-label="Sort"><option value="name"${ui.gsort==="name"?" selected":""}>By last name</option><option value="group"${ui.gsort==="group"?" selected":""}>By group</option><option value="table"${ui.gsort==="table"?" selected":""}>By table</option></select></div>
   <div class="card" id="guestRows"></div>
   ${P.guests.length?`<div class="btnrow"><button class="btn small" type="button" data-act="exportcsv">Download guest list (CSV)</button><button class="btn small danger ghost" type="button" data-act="clearguests">Remove all guests</button></div>`:""}`;
   renderGuestRows();
@@ -727,10 +741,10 @@ function renderGuestRows(){
   if(!P.guests.length){box.innerHTML=`<div class="empty">No guests yet. Add them above, or paste your list.</div>`;return;}
   const to=tableOrder(),q=ui.gq.trim();
   const list=P.guests.filter(g=>matchQ(g,q));
-  const by=ui.gsort, key=g=>by==="table"?(g.seat?String(to.get(g.seat.t)).padStart(4,"0")+String(g.seat.i).padStart(3,"0"):"zzzz"):(g[by]||"~");
-  list.sort((a,b)=>key(a).localeCompare(key(b))||a.name.localeCompare(b.name));
-  box.innerHTML=list.length?list.map(g=>{const t=g.seat&&tById(g.seat.t);const meta=[g.party,g.group,g.meal].filter(Boolean).join(" · ");
-    return `<button class="grow-row" type="button" data-act="editguest" data-v="${g.id}"><span class="dot" style="background:${colorFor(colorKey(g))}"></span><span class="gt"><b>${esc(g.name)}</b>${meta?`<small>${esc(meta)}</small>`:""}</span>${t?`<span class="tag">${esc(t.name)}</span>`:`<span class="tag muted">No seat</span>`}</button>`;}).join(""):`<div class="empty">No matches.</div>`;
+  const by=ui.gsort==="party"?"group":ui.gsort, key=g=>by==="table"?(g.seat?String(to.get(g.seat.t)).padStart(4,"0")+String(g.seat.i).padStart(3,"0"):"zzzz"):by==="group"?(grp(g)||"~"):"";
+  list.sort((a,b)=>key(a).localeCompare(key(b))||byLast(a,b));
+  box.innerHTML=list.length?list.map(g=>{const t=g.seat&&tById(g.seat.t);const meta=[grp(g),g.meal].filter(Boolean).join(" · ");
+    return `<button class="grow-row" type="button" data-act="editguest" data-v="${g.id}"><span class="dot" style="background:${colorFor(colorKey(g))}"></span><span class="gt"><b>${esc(g.last?g.last+", "+g.first:g.first)}</b>${meta?`<small>${esc(meta)}</small>`:""}</span>${t?`<span class="tag">${esc(t.name)}</span>`:`<span class="tag muted">No seat</span>`}</button>`;}).join(""):`<div class="empty">No matches.</div>`;
 }
 
 /* ---------- render: summary ---------- */
@@ -739,7 +753,7 @@ function renderSummary(){
   const meals=new Map();P.guests.forEach(g=>{const m=(g.meal||"Not chosen").trim();const v=meals.get(m)||{n:0,seated:0};v.n++;if(g.seat)v.seated++;meals.set(m,v);});
   const sm=seatMap();
   const tables=P.tables.map(t=>{const people=[];for(let i=0;i<t.seats;i++){const g=sm.get(t.id+":"+i);if(g)people.push(g);}return {t,people};});
-  const esc2=P.guests.filter(g=>g.seat).sort((a,b)=>lastFirst(a.name).localeCompare(lastFirst(b.name)));
+  const esc2=P.guests.filter(g=>g.seat).sort(byLast);
   $("#view-summary").innerHTML=`
   <div class="stats"><div class="stat"><span>Guests</span><b>${s.guests}</b></div><div class="stat"><span>Seated</span><b>${s.seated}</b></div><div class="stat"><span>Open seats</span><b>${s.open}</b></div><div class="stat"><span>Tables</span><b>${s.tables}</b></div></div>
   ${s.unseated?`<p class="note" style="padding:0 4px">${s.unseated} guest${s.unseated===1?" still needs":"s still need"} a seat.</p>`:""}
@@ -751,7 +765,7 @@ function renderSummary(){
     ${tables.length?tables.map(({t,people})=>`<div class="tsum"><h3>${esc(t.name)} <span class="tag${people.length>=t.seats?"":" muted"}">${people.length}/${t.seats}</span></h3>${people.length?`<ol>${people.map(g=>`<li>${esc(g.name)}${g.meal?` <small>· ${esc(g.meal)}</small>`:""}</li>`).join("")}</ol>`:`<p class="note">Empty</p>`}</div>`).join(""):`<p class="note">No tables yet.</p>`}
   </div>
   <div class="card pad"><div class="cardhead"><h2>Escort cards</h2><span class="note">A–Z by last name</span></div>
-    ${esc2.length?esc2.map(g=>`<div class="escrow"><span>${esc(g.name)}</span><span class="n">${esc(tById(g.seat.t).name)}</span></div>`).join(""):`<p class="note">Seat some guests to build this list.</p>`}
+    ${esc2.length?esc2.map(g=>`<div class="escrow"><span>${esc(g.last?g.last+", "+g.first:g.first)}</span><span class="n">${esc(tById(g.seat.t).name)}</span></div>`).join(""):`<p class="note">Seat some guests to build this list.</p>`}
   </div>`;
 }
 function lastFirst(n){const w=String(n).trim().split(/\s+/);return w.length>1?w[w.length-1]+" "+w.slice(0,-1).join(" "):n;}
@@ -809,16 +823,24 @@ function parseRows(text){
   if(!lines.length)return [];
   const delim=lines.some(l=>l.includes("\t"))?"\t":",";
   const split=l=>{if(delim==="\t")return l.split("\t").map(s=>s.trim());const out=[];let cur="",q=false;for(let i=0;i<l.length;i++){const ch=l[i];if(q){if(ch==='"'&&l[i+1]==='"'){cur+='"';i++;}else if(ch==='"')q=false;else cur+=ch;}else if(ch==='"')q=true;else if(ch===","){out.push(cur.trim());cur="";}else cur+=ch;}out.push(cur.trim());return out;};
-  let rows=lines.map(split), cols={name:0,party:1,group:2,meal:3,notes:4}, first=null;
-  const hdr=rows[0].map(s=>s.toLowerCase());
-  if(hdr.some(h=>/^(name|guest|full name|guest name)$/.test(h))){
-    cols={};hdr.forEach((h,i)=>{if(/^(name|guest|full name|guest name)$/.test(h))cols.name=i;else if(/^first/.test(h))first=i;else if(/party|household|family/.test(h))cols.party=i;else if(/group|side|relation/.test(h))cols.group=i;else if(/meal|entree|entrée|food|dinner/.test(h))cols.meal=i;else if(/note|diet|allerg/.test(h))cols.notes=i;});
+  let rows=lines.map(split), cols={name:0,group:1,meal:2,notes:3};
+  const hdr=rows[0].map(s=>s.toLowerCase().trim());
+  const isName=h=>/^(name|guest|full name|guest name)$/.test(h), isFirst=h=>/^first/.test(h), isLast=h=>/^(last|surname|family name)/.test(h);
+  if(hdr.some(h=>isName(h)||isFirst(h))){
+    cols={};
+    hdr.forEach((h,i)=>{
+      if(isName(h))cols.name=i;else if(isFirst(h))cols.first=i;else if(isLast(h))cols.last=i;
+      else if(/party|household|family|group|side|relation/.test(h)){if(cols.group==null)cols.group=i;}
+      else if(/meal|entree|entrée|food|dinner/.test(h))cols.meal=i;else if(/note|diet|allerg/.test(h))cols.notes=i;
+    });
     rows=rows.slice(1);
-  }else if(hdr.some(h=>/^first/.test(h))){
-    cols={};let last=null;hdr.forEach((h,i)=>{if(/^first/.test(h))first=i;else if(/^last/.test(h))last=i;else if(/party|household|family/.test(h))cols.party=i;else if(/group|side|relation/.test(h))cols.group=i;else if(/meal|entree|entrée|food|dinner/.test(h))cols.meal=i;else if(/note|diet|allerg/.test(h))cols.notes=i;});
-    rows=rows.slice(1).map(r=>{r.__name=[r[first],last!=null?r[last]:""].filter(Boolean).join(" ");return r;});
   }
-  return rows.map(r=>({id:uid(),name:(r.__name||(cols.name!=null?r[cols.name]:"")||"").trim(),party:(cols.party!=null&&r[cols.party])||"",group:(cols.group!=null&&r[cols.group])||"",meal:(cols.meal!=null&&r[cols.meal])||"",notes:(cols.notes!=null&&r[cols.notes])||"",seat:null})).filter(g=>g.name);
+  const at=(r,k)=>cols[k]!=null?(r[cols[k]]||"").trim():"";
+  return rows.map(r=>{
+    let first=at(r,"first"),last=at(r,"last");
+    if(!first&&!last){const n=splitName(at(r,"name"));first=n.first;last=n.last;}
+    return mkGuest({first,last,group:at(r,"group"),meal:at(r,"meal"),notes:at(r,"notes")});
+  }).filter(g=>g.name);
 }
 function importGuests(list){
   if(!list.length){toast("No guests found in that text");return;}
@@ -827,8 +849,8 @@ function importGuests(list){
 }
 function csvCell(v){v=String(v==null?"":v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}
 function exportCsv(){
-  const rows=[["Name","Party","Group","Meal","Table","Seat","Notes"]];
-  P.guests.forEach(g=>{const t=g.seat&&tById(g.seat.t);rows.push([g.name,g.party,g.group,g.meal,t?t.name:"",t?g.seat.i+1:"",g.notes]);});
+  const rows=[["First","Last","Group","Meal","Table","Seat","Notes"]];
+  P.guests.slice().sort(byLast).forEach(g=>{const t=g.seat&&tById(g.seat.t);rows.push([g.first,g.last,grp(g),g.meal,t?t.name:"",t?g.seat.i+1:"",g.notes]);});
   download(fileBase()+"-guests.csv",rows.map(r=>r.map(csvCell).join(",")).join("\n"),"text/csv");
 }
 function fileBase(){return (P.name||"seating").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"seating";}
@@ -836,7 +858,7 @@ function download(name,text,type){const b=new Blob([text],{type});const a=docume
 function sampleGuests(){
   const fam=[["Rivera family","Bride's family",["Maria Rivera","Luis Rivera","Sofia Rivera","Mateo Rivera"]],["Chen family","Groom's family",["David Chen","Grace Chen","Emily Chen"]],["Okafor family","Bride's family",["Ngozi Okafor","Chidi Okafor"]],["Walsh family","Groom's family",["Patrick Walsh","Fiona Walsh","Liam Walsh","Nora Walsh","Aidan Walsh"]],["Patel family","Family friends",["Priya Patel","Raj Patel"]],["","Bride's friends",["Hannah Brooks","Olivia Grant","Zoe Martin","Chloe Adams","Ava Nguyen","Mia Thompson"]],["","Groom's friends",["Ethan Cole","Noah Bennett","Lucas Reed","Owen Price","Jack Morris","Caleb Ward"]],["Johnson + guest","Work",["Sam Johnson","Casey Johnson"]],["Lee + guest","Work",["Jamie Lee","Morgan Lee"]],["Garcia family","Bride's family",["Ana Garcia","Carlos Garcia","Isabel Garcia"]],["Murphy family","Groom's family",["Sean Murphy","Claire Murphy"]],["","Family friends",["Ruth Hill","Walter Hill","Diane Ross"]]];
   const meals=["Chicken","Beef","Fish","Vegetarian"];let k=0;const out=[];
-  fam.forEach(([party,group,names])=>names.forEach(n=>{out.push({id:uid(),name:n,party,group,meal:/Sofia|Mateo|Nora|Liam/.test(n)?"Kids meal":meals[(k++*7)%4],notes:"",seat:null});}));
+  fam.forEach(([party,group,names])=>names.forEach(n=>{out.push(mkGuest(Object.assign(splitName(n),{group:party||group,meal:/Sofia|Mateo|Nora|Liam/.test(n)?"Kids meal":meals[(k++*7)%4]})));}));
   return out;
 }
 
@@ -859,9 +881,8 @@ function layoutsSheet(){
 }
 function editGuestSheet(g){
   openSheet(`${datalists()}<h2>Edit guest</h2><form data-form="editguest" data-v="${g.id}" autocomplete="off" style="display:flex;flex-direction:column;gap:10px">
-  <label>Name<input class="field" name="name" value="${esc(g.name)}" required autofocus></label>
-  <label>Party / household<input class="field" name="party" list="dlParty" value="${esc(g.party)}"></label>
-  <label>Group<input class="field" name="group" list="dlGroup" value="${esc(g.group)}"></label>
+  <div class="row"><label style="flex:1">First name<input class="field" name="first" value="${esc(g.first)}" required autofocus></label><label style="flex:1">Last name<input class="field" name="last" value="${esc(g.last)}"></label></div>
+  <label>Group / family<input class="field" name="group" list="dlGroup" value="${esc(g.group)}" placeholder="${esc(g.last?g.last+" family (from last name)":"Bride's friends")}"></label>
   <label>Meal<input class="field" name="meal" list="dlMeal" value="${esc(g.meal)}"></label>
   <label>Notes<input class="field" name="notes" value="${esc(g.notes)}" placeholder="Allergies, wheelchair access, high chair…"></label>
   ${g.seat?`<p class="note">Seated at ${esc((tById(g.seat.t)||{}).name||"?")}, seat ${g.seat.i+1}.</p>`:""}
@@ -882,6 +903,7 @@ document.addEventListener("click",e=>{
     case"layouts":layoutsSheet();break;
     case"rename":openSheet(`<h2>Plan name</h2><form data-form="rename" class="row" autocomplete="off"><input class="field" name="name" value="${esc(P.name)}" autofocus><button class="btn primary" type="submit" style="flex:none">Save</button></form>`);break;
     case"list":ui.list=v;renderSide();break;
+    case"armseated":armGuest(v);break;
     case"selitem":ui.sel={type:"i",id:v};renderInsp();renderCanvas();break;
     case"deselect":ui.sel=null;renderInsp();renderCanvas();break;
     case"addtable":addTable(v);break;
@@ -921,9 +943,9 @@ document.addEventListener("submit",e=>{
   const f=e.target.closest("[data-form]");if(!f)return;e.preventDefault();
   const d=Object.fromEntries(new FormData(f).entries());
   switch(f.dataset.form){
-    case"quick":{const n=(d.name||"").trim();if(!n)return;mutate(()=>{P.guests.push({id:uid(),name:n,party:"",group:"",meal:"",notes:"",seat:null});});const i=$("#side input[name=name]");if(i)i.focus();break;}
-    case"addguest":{const n=(d.name||"").trim();if(!n)return;mutate(()=>{P.guests.push({id:uid(),name:n,party:(d.party||"").trim(),group:(d.group||"").trim(),meal:(d.meal||"").trim(),notes:"",seat:null});});toast(`Added ${n}`);const i=$("#view-guests input[name=name]");if(i)i.focus();break;}
-    case"editguest":{const g=gById(f.dataset.v);if(!g)return;mutate(()=>{g.name=(d.name||"").trim()||g.name;g.party=(d.party||"").trim();g.group=(d.group||"").trim();g.meal=(d.meal||"").trim();g.notes=(d.notes||"").trim();});closeSheet();break;}
+    case"quick":{const n=(d.name||"").trim();if(!n)return;mutate(()=>{P.guests.push(mkGuest(splitName(n)));});const i=$("#side input[name=name]");if(i)i.focus();break;}
+    case"addguest":{const g=mkGuest(d);if(!g.name)return;mutate(()=>{P.guests.push(g);});toast(`Added ${g.name}`);const i=$("#view-guests input[name=first]");if(i)i.focus();break;}
+    case"editguest":{const g=gById(f.dataset.v);if(!g)return;mutate(()=>{g.first=(d.first||"").trim()||g.first;g.last=(d.last||"").trim();g.group=(d.group||"").trim();g.meal=(d.meal||"").trim();g.notes=(d.notes||"").trim();g.name=fullName(g);});closeSheet();break;}
     case"rename":{const n=(d.name||"").trim();if(n)mutate(()=>{P.name=n;});closeSheet();break;}
     case"savelayout":{const n=(d.name||"").trim()||P.name;layouts.push({id:uid(),name:n,savedAt:Date.now(),plan:JSON.parse(JSON.stringify(P))});if(saveLayouts()){toast(`Saved “${n}”`);layoutsSheet();}break;}
   }
@@ -988,7 +1010,7 @@ document.getElementById("side").addEventListener("pointerdown",e=>{
   if(!c&&!p)return;
   e.preventDefault();
   if(c)drag={mode:"gpend",gid:c.dataset.gid,sx:e.clientX,sy:e.clientY};
-  else{const party=p.dataset.party;const gids=P.guests.filter(g=>!g.seat&&(g.party||"").trim()===party).map(g=>g.id);drag={mode:"ppend",gids,label:`${party} (${gids.length})`,sx:e.clientX,sy:e.clientY};}
+  else{const party=p.dataset.party;const gids=P.guests.filter(g=>!g.seat&&grp(g)===party).map(g=>g.id);drag={mode:"ppend",gids,label:`${party} (${gids.length})`,sx:e.clientX,sy:e.clientY};}
 });
 const stageEl=document.getElementById("cv");
 stageEl.addEventListener("pointerdown",e=>{
