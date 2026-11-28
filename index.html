@@ -396,6 +396,9 @@ function normalize(p){
 function fullName(g){return [g.first,g.last].map(v=>(v||"").trim()).filter(Boolean).join(" ");}
 function grp(g){const v=(g.group||"").trim();if(v)return v;const l=(g.last||"").trim();return l?l+" family":"";}
 function byLast(a,b){return (a.last||a.first||"").localeCompare(b.last||b.first||"")||(a.first||"").localeCompare(b.first||"");}
+const isWord=v=>/^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’\-]*$/.test((v||"").trim());
+const groupish=v=>/family|friend|work|guest|church|team|college|school|neighbo|side|club|\+|&/i.test(v||"");
+function lastNameCands(){return P.guests.filter(g=>!(g.last||"").trim()&&(g.first||"").trim()&&isWord(g.group)&&!groupish(g.group));}
 function splitName(n){const w=String(n||"").trim().split(/\s+/).filter(Boolean);const last=w.length>1?w.pop():"";return {first:w.join(" "),last};}
 function mkGuest(o){const g={id:uid(),first:(o.first||"").trim(),last:(o.last||"").trim(),group:(o.group||"").trim(),meal:(o.meal||"").trim(),notes:(o.notes||"").trim(),seat:null};g.name=fullName(g);return g;}
 function load(){
@@ -628,18 +631,20 @@ function renderSide(){
 }
 function renderList(){
   const box=$("#glist");if(!box)return;
+  const fix=lastNameCands();
+  const fixBox=fix.length?`<div class="armedbox" style="margin:4px 2px 6px"><div><b>${fix.length} guest${fix.length===1?" has":"s have"} no last name</b><div class="note">Their group looks like a last name (${esc(fix[0].first)} → ${esc(fix[0].group)}). Use it as their last name? Their group becomes “${esc(fix[0].group)} family”.</div></div><div class="row"><button class="btn small primary" type="button" data-act="fixlast">Use as last names</button></div></div>`:"";
   if(!P.guests.length){box.innerHTML=`<div class="sideempty">No guests yet.<button class="btn small" type="button" data-act="tab" data-v="guests">Add or import guests</button><button class="btn small ghost" type="button" data-act="sample">Try sample guests</button></div>`;return;}
   const q=ui.q.trim();
   if(ui.list==="seated"){
     const list=P.guests.filter(g=>g.seat&&matchQ(g,q)).sort(byLast);
-    box.innerHTML=list.length?list.map(g=>{const t=tById(g.seat.t);return chip(g,`<span class="tag muted">${esc(t?t.name:"?")}</span>`);}).join(""):`<div class="sideempty">${q?"No matches.":"Nobody seated yet. Drag a guest onto a seat."}</div>`;
+    box.innerHTML=fixBox+list.length?list.map(g=>{const t=tById(g.seat.t);return chip(g,`<span class="tag muted">${esc(t?t.name:"?")}</span>`);}).join(""):`<div class="sideempty">${q?"No matches.":"Nobody seated yet. Drag a guest onto a seat."}</div>`;
     return;
   }
   const list=P.guests.filter(g=>!g.seat&&matchQ(g,q)).sort((a,b)=>(grp(a)||"~").localeCompare(grp(b)||"~")||byLast(a,b));
-  if(!list.length){box.innerHTML=`<div class="sideempty">${q?"No matches.":"Everyone has a seat 🎉"}</div>`;return;}
+  if(!list.length){box.innerHTML=fixBox+`<div class="sideempty">${q?"No matches.":"Everyone has a seat 🎉"}</div>`;return;}
   const parties=new Map(),out=[];
   list.forEach(g=>{const k=grp(g);if(k){if(!parties.has(k)){parties.set(k,[]);out.push({party:k});}parties.get(k).push(g);}else out.push({g});});
-  box.innerHTML=out.map(o=>{
+  box.innerHTML=fixBox+out.map(o=>{
     if(o.g)return chip(o.g);
     const m=parties.get(o.party);
     if(m.length===1)return chip(m[0]);
@@ -723,7 +728,7 @@ function renderGuests(){
   <details class="card pad importbox" ${P.guests.length?"":"open"}>
     <summary>${ICON.chev}Paste or import a list</summary>
     <div class="importbody">
-      <p class="note">One guest per line: <b>Name, Group, Meal, Notes</b>. Only the name is required. If you leave the group blank, guests are grouped by last name (“Smith family”). You can copy columns straight from a spreadsheet, or open a CSV file; a header row with First / Last / Group / Meal columns works too.</p>
+      <p class="note">One guest per line: <b>Name, Group, Meal, Notes</b> — or <b>First, Last, Group, Meal</b>. Only the name is required. If you leave the group blank, guests are grouped by last name (“Smith family”). You can copy columns straight from a spreadsheet, or open a CSV file; a header row with First / Last / Group / Meal columns works too.</p>
       <textarea class="field" id="pasteBox" placeholder="Jordan Smith, Smith family, Chicken&#10;Taylor Smith, Smith family, Fish&#10;Alex Kim, Bride's friends"></textarea>
       <div class="btnrow"><button class="btn primary" type="button" data-act="importpaste">Add these guests</button><button class="btn" type="button" data-act="opencsv">Open CSV file…</button>${P.guests.length?"":`<button class="btn ghost" type="button" data-act="sample">Use sample guests</button>`}</div>
     </div>
@@ -834,6 +839,9 @@ function parseRows(text){
       else if(/meal|entree|entrée|food|dinner/.test(h))cols.meal=i;else if(/note|diet|allerg/.test(h))cols.notes=i;
     });
     rows=rows.slice(1);
+  }else{
+    const two=rows.filter(r=>r.length>=2&&r[1]);
+    if(two.length&&two.filter(r=>isWord(r[0])&&isWord(r[1])&&!groupish(r[1])).length>=two.length*.8)cols={first:0,last:1,group:2,meal:3,notes:4};
   }
   const at=(r,k)=>cols[k]!=null?(r[cols[k]]||"").trim():"";
   return rows.map(r=>{
@@ -904,6 +912,7 @@ document.addEventListener("click",e=>{
     case"rename":openSheet(`<h2>Plan name</h2><form data-form="rename" class="row" autocomplete="off"><input class="field" name="name" value="${esc(P.name)}" autofocus><button class="btn primary" type="submit" style="flex:none">Save</button></form>`);break;
     case"list":ui.list=v;renderSide();break;
     case"armseated":armGuest(v);break;
+    case"fixlast":{const c=lastNameCands();mutate(()=>{c.forEach(g=>{g.last=g.group.trim();g.group="";g.name=fullName(g);});});toast(`Added last names to ${c.length} guest${c.length===1?"":"s"}`);break;}
     case"selitem":ui.sel={type:"i",id:v};renderInsp();renderCanvas();break;
     case"deselect":ui.sel=null;renderInsp();renderCanvas();break;
     case"addtable":addTable(v);break;
@@ -1004,6 +1013,7 @@ function dropGuests(e){
 }
 function armGuest(id){ui.armed=ui.armed===id?null:id;renderList();renderInsp();renderCanvas();}
 
+document.getElementById("side").addEventListener("dblclick",e=>{const c=e.target.closest(".gchip");if(!c)return;const g=gById(c.dataset.gid);if(g){ui.armed=null;editGuestSheet(g);}});
 document.getElementById("side").addEventListener("pointerdown",e=>{
   if(e.button>0)return;
   const c=e.target.closest(".gchip"),p=e.target.closest(".phead");
