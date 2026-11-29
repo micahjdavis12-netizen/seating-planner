@@ -340,20 +340,26 @@ select.add{height:38px;border:0;border-radius:12px;background:var(--fill);paddin
 <input type="file" id="fileCsv" accept=".csv,.tsv,.txt,text/csv,text/plain" hidden>
 
 <script>
-(function(){
+(async function(){
 "use strict";
 const KEY="seating.plan.v1", LKEY="seating.layouts.v1", UIKEY="seating.ui.v1";
 /* ---------- shared cloud save (Firebase Firestore) ----------
-   Paste the web app config from Firebase console → Project settings → Your apps.
-   With null, the planner saves only in this browser. */
-const FIREBASE_CONFIG={
-  apiKey:"AIzaSyC5qNC_T815qPLzCV7KttmlMyEATfxzaGs",
-  authDomain:"seating-planner-45663.firebaseapp.com",
-  projectId:"seating-planner-45663",
-  storageBucket:"seating-planner-45663.firebasestorage.app",
-  messagingSenderId:"454943868617",
-  appId:"1:454943868617:web:8b25360be28cf31406af18"
-};
+   config.json (gitignored; copy config.example.json) holds the web app config.
+   With no usable key, the planner saves only in this browser. */
+let FIREBASE_CONFIG=null;
+function usableFirebaseConfig(c){
+  if(!c||typeof c!=="object")return null;
+  const key=String(c.apiKey||"").trim();
+  if(!key||/^YOUR_/i.test(key))return null;
+  return c;
+}
+async function loadFirebaseConfig(){
+  try{
+    const r=await fetch("config.json",{cache:"no-store"});
+    if(!r.ok)return null;
+    return usableFirebaseConfig(await r.json());
+  }catch(e){return null;}
+}
 // ?plan=name opens a separate shared plan (default "main")
 const PLAN_ID=((new URLSearchParams(location.search).get("plan")||"main").toLowerCase().replace(/[^a-z0-9_-]/g,"").slice(0,40))||"main";
 const CLOUD_DOC="plans/"+PLAN_ID;
@@ -1278,6 +1284,7 @@ document.addEventListener("keydown",e=>{
 
 /* ---------- boot ---------- */
 load();
+FIREBASE_CONFIG=await loadFirebaseConfig();
 startCloud();
 renderPalette();
 new ResizeObserver(()=>{if(ui.tab!=="plan")return;const r=stageRect();if(!r.width)return;if(!view)fitView();renderCanvas();}).observe(document.getElementById("cvwrap"));
